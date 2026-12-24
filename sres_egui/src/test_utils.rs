@@ -464,7 +464,7 @@ impl Drop for HeadlessGlContext {
 
 #[cfg(target_os = "linux")]
 struct HeadlessGlContext {
-    context: glutin::context::PossiblyCurrentContext,
+    context: glutin::api::egl::context::PossiblyCurrentContext,
 }
 
 #[cfg(target_os = "linux")]
@@ -487,7 +487,9 @@ impl HeadlessGlContext {
 
         let display =
             unsafe { EglDisplay::with_device(device, None) }.expect("create EGL device display");
-        let template = ConfigTemplateBuilder::new().build();
+        let template = ConfigTemplateBuilder::new()
+            .with_surface_type(glutin::config::ConfigSurfaceTypes::empty())
+            .build();
         let config = unsafe { display.find_configs(template) }
             .expect("find EGL configs")
             .next()
