@@ -104,7 +104,7 @@ impl Apu {
     fn update_clock(&mut self, new_clock: ClockInfo) {
         while new_clock.master_clock - self.last_sample_cycle >= CYCLES_PER_SAMPLE {
             self.last_sample_cycle += CYCLES_PER_SAMPLE;
-            self.catch_up_and_promote_channel_out(new_clock.master_clock);
+            self.catch_up_and_promote_channel_out(self.last_sample_cycle);
 
             let sample = self.generate_sample();
 
@@ -213,5 +213,61 @@ impl std::ops::Index<usize> for AudioBuffer {
 
     fn index(&self, index: usize) -> &Self::Output {
         &self.samples[index]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::debugger::Debugger;
+
+    fn apu_with_delayed_volume_write() -> Apu {
+        let mut apu = Apu::new(Debugger::new());
+        // Unmap IPL ROM so SPC700 executes our test program starting at $FFC0.
+        apu.spc700.bus.control.0 = 0x00;
+
+        // Configure voice 0 for constant noise output at fixed max gain, initially muted.
+        apu.spc700.bus.dsp.write_register(0x00, 0x00); // V0VOLL = 0
+        apu.spc700.bus.dsp.write_register(0x01, 0x00); // V0VOLR = 0
+        apu.spc700.bus.dsp.write_register(0x05, 0x00); // V0ADSR1 = 0 (use GAIN)
+        apu.spc700.bus.dsp.write_register(0x07, 0x7F); // V0GAIN = fixed 127
+        apu.spc700.bus.dsp.write_register(0x3D, 0x01); // NON = voice 0 noise
+        apu.spc700.bus.dsp.write_register(0x6C, 0x00); // FLG = noise frequency 0 (constant)
+
+        // Program at $FFC0: 20 NOPs (~80 SPC cycles, >1 sample), then set V0VOLL = $7F, then loop.
+        let mut pc = 0xFFC0usize;
+        for _ in 0..20 {
+            apu.spc700.bus.ram[pc] = 0x00; // NOP
+            pc += 1;
+        }
+        let tail = [
+            0x8F, 0x00, 0xF2, // MOV $F2, #$00 (DSPADDR = V0VOLL)
+            0x8F, 0x7F, 0xF3, // MOV $F3, #$7F (DSPDATA = 127)
+            0x2F, 0xFE, // BRA -2
+        ];
+        apu.spc700.bus.ram[pc..pc + tail.len()].copy_from_slice(&tail);
+        apu
+    }
+
+    #[test]
+    fn update_clock_catches_up_per_sample() {
+        let mut batched = apu_with_delayed_volume_write();
+        batched.update_clock(ClockInfo::from_master_clock(CYCLES_PER_SAMPLE * 4));
+        let mut batched_buf = AudioBuffer::new();
+        batched.swap_audio_buffer(&mut batched_buf);
+        let batched_samples = batched_buf.into_vec();
+
+        let mut stepped = apu_with_delayed_volume_write();
+        for n in 1..=4 {
+            stepped.update_clock(ClockInfo::from_master_clock(CYCLES_PER_SAMPLE * n));
+        }
+        let mut stepped_buf = AudioBuffer::new();
+        stepped.swap_audio_buffer(&mut stepped_buf);
+        let stepped_samples = stepped_buf.into_vec();
+
+        assert_eq!(batched_samples.len(), 4);
+        assert_eq!(batched_samples[0], 0);
+        assert_ne!(batched_samples[3], 0);
+        assert_eq!(batched_samples, stepped_samples);
     }
 }

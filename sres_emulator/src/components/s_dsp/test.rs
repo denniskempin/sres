@@ -42,3 +42,34 @@ fn unknown_register_does_not_hit_named_map() {
     assert_eq!(s_dsp.read_register(0x80), 0);
     assert_eq!(s_dsp.read_register(0x00), 0x12);
 }
+
+#[test]
+fn noise_generator_resets_counter_between_updates() {
+    let mut noise = NoiseGenerator::new();
+    let initial = noise.bits;
+
+    // Frequency 0 (disabled) never advances the shift register.
+    for _ in 0..20 {
+        assert_eq!(noise.generate(0), initial);
+    }
+
+    // Frequency $1C has divider 4 (8.0 kHz): updates every 4th sample only.
+    for _ in 0..3 {
+        assert_eq!(noise.generate(0x1C), initial);
+    }
+    let after_first = noise.generate(0x1C);
+    assert_ne!(after_first, initial);
+
+    // Next 3 calls must hold the value until the counter reaches 4 again.
+    for _ in 0..3 {
+        assert_eq!(noise.generate(0x1C), after_first);
+    }
+    let after_second = noise.generate(0x1C);
+    assert_ne!(after_second, after_first);
+
+    // Frequency $1F has divider 1 (32.0 kHz): updates on every call.
+    let after_third = noise.generate(0x1F);
+    let after_fourth = noise.generate(0x1F);
+    assert_ne!(after_third, after_second);
+    assert_ne!(after_fourth, after_third);
+}

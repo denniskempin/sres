@@ -455,7 +455,7 @@ pub struct Gain(pub u8);
 
 impl Gain {
     pub fn mode(&self) -> GainMode {
-        if self.0.bit(0) {
+        if self.0.bit(7) {
             let rate = self.0.bits(0..5);
             match self.0.bits(5..7) {
                 0 => GainMode::LinearDecay(rate),
@@ -470,6 +470,7 @@ impl Gain {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GainMode {
     Fixed(u8),
     LinearDecay(u8),
@@ -536,5 +537,22 @@ mod test {
             .map(|i| voice.generate_sample_with_noise(&memory, 0x0300, false, 0, i as u16))
             .collect();
         compare_wav_against_golden(&output, &prefix)
+    }
+
+    #[test]
+    fn gain_mode_decodes_bit7_and_modes() {
+        // Bit 7 clear: direct/fixed gain (even and odd values).
+        assert_eq!(Gain(0x00).mode(), GainMode::Fixed(0x00));
+        assert_eq!(Gain(0x01).mode(), GainMode::Fixed(0x01));
+        assert_eq!(Gain(0x42).mode(), GainMode::Fixed(0x42));
+        assert_eq!(Gain(0x7F).mode(), GainMode::Fixed(0x7F));
+
+        // Bit 7 set: custom gain modes (bits 5..7) with 5-bit rate (bits 0..5).
+        assert_eq!(Gain(0x80).mode(), GainMode::LinearDecay(0x00));
+        assert_eq!(Gain(0x9A).mode(), GainMode::LinearDecay(0x1A));
+        assert_eq!(Gain(0xA4).mode(), GainMode::ExponentialDecay(0x04));
+        assert_eq!(Gain(0xC8).mode(), GainMode::LinearIncrease(0x08));
+        assert_eq!(Gain(0xE2).mode(), GainMode::BentIncrease(0x02));
+        assert_eq!(Gain(0xFF).mode(), GainMode::BentIncrease(0x1F));
     }
 }
