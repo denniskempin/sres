@@ -69,28 +69,18 @@ impl ApuBus {
     }
 
     fn write_control(&mut self, value: u8) {
-        self.timers.update_timer_enable_flags(value.bits(0..2));
+        self.timers.update_timer_enable_flags(value.bits(0..=2));
         self.control.0 = value;
-        // Wiki is a little unclear on the exact behavior. It seems that for 1/2
-        // both channels are cleared. For 3/4 only the input channel
-        // See https://snes.nesdev.org/wiki/S-SMP#CONTROL_-_Control_register_($F1,_write-only)
+        // CONTROL bits 4 and 5 clear only the CPU-to-APU input latches ($F4/$F5 and $F6/$F7);
+        // S-CPU output latches (`channel_out`, read at $2140-$2143) are not affected.
         if self.control.clear_apuio12() {
             self.channel_in[0] = 0;
             self.channel_in[1] = 0;
-            self.clear_channel_out(0);
-            self.clear_channel_out(2);
         }
         if self.control.clear_apuio34() {
             self.channel_in[2] = 0;
             self.channel_in[3] = 0;
         }
-    }
-
-    /// Clear a `channel_out` port and drop any not-yet-visible pending writes for it, so a stale
-    /// deferred write cannot resurrect the port after a control-register clear.
-    fn clear_channel_out(&mut self, channel: usize) {
-        self.channel_out[channel] = 0;
-        self.channel_out_pending.retain(|&(ch, _, _)| ch != channel);
     }
 
     /// Promote deferred `channel_out` writes whose SPC write cycle is at or before the given
@@ -201,9 +191,9 @@ impl Bus<AddressU16> for ApuBus {
                 if self.dsp_register_readonly {
                     self.debug_event_collector
                         .on_unimplemented(UnimplementedBehavior::ApuDspDataReadonlyWrite);
-                    return;
+                } else {
+                    self.dsp.write_register(self.dsp_register_select, value);
                 }
-                self.dsp.write_register(self.dsp_register_select, value);
             }
             0x00F4..=0x00F7 => {
                 // Defer visibility to the S-CPU until the master clock reaches this write's SPC
@@ -317,5 +307,56 @@ mod tests {
         bus.cycle_write_u8(AddressU16(0x00F0), 0x0A);
         assert_eq!(bus.ram[0x00F0], 0x0A);
         assert_eq!(bus.cycle_read_u8(AddressU16(0x00F0)), 0x0A);
+    }
+
+    #[test]
+    fn control_enables_timer_2() {
+        let mut bus = ApuBus::new(mock_collector());
+        bus.timers.reset();
+        bus.cycle_write_u8(AddressU16(0x00FC), 1); // T2TARGET = 1
+        bus.cycle_write_u8(AddressU16(0x00F1), 0x04); // Enable Timer 2 (bit 2) only
+        for _ in 0..16 {
+            bus.cycle_io();
+        }
+        assert_eq!(bus.cycle_read_u8(AddressU16(0x00FF)), 1);
+    }
+
+    #[test]
+    fn control_clear_ports_only_clears_input_latches() {
+        let mut bus = ApuBus::new(mock_collector());
+        bus.channel_in = [0x11, 0x22, 0x33, 0x44];
+        bus.channel_out = [0x55, 0x66, 0x77, 0x88];
+        bus.cycle_write_u8(AddressU16(0x00F4), 0xA0);
+        bus.cycle_write_u8(AddressU16(0x00F5), 0xA1);
+        bus.cycle_write_u8(AddressU16(0x00F6), 0xA2);
+        bus.cycle_write_u8(AddressU16(0x00F7), 0xA3);
+
+        // Bit 4 clears CPUIO0/1 input latches only; channel_out and pending writes stay intact.
+        bus.cycle_write_u8(AddressU16(0x00F1), 0x10);
+        assert_eq!(bus.channel_in, [0x00, 0x00, 0x33, 0x44]);
+        assert_eq!(bus.channel_out, [0x55, 0x66, 0x77, 0x88]);
+
+        // Bit 5 clears CPUIO2/3 input latches only.
+        bus.cycle_write_u8(AddressU16(0x00F1), 0x20);
+        assert_eq!(bus.channel_in, [0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(bus.channel_out, [0x55, 0x66, 0x77, 0x88]);
+
+        bus.promote_channel_out(bus.spc_cycle);
+        assert_eq!(bus.channel_out, [0xA0, 0xA1, 0xA2, 0xA3]);
+    }
+
+    #[test]
+    fn readonly_dspdata_write_still_advances_timers() {
+        let mut bus = ApuBus::new(mock_collector());
+        bus.timers.reset();
+        bus.cycle_write_u8(AddressU16(0x00FC), 1); // T2TARGET = 1 (1 cycle)
+        bus.cycle_write_u8(AddressU16(0x00F1), 0x04); // Enable Timer 2 (1 cycle; base=2)
+        bus.cycle_write_u8(AddressU16(0x00F2), 0x80); // Readonly DSP reg $00 (1 cycle; base=3)
+        for _ in 0..13 {
+            bus.cycle_write_u8(AddressU16(0x00F3), 0x55);
+        }
+        // Readonly write must not modify DSP register $00, but must still advance timers to 16.
+        assert_eq!(bus.dsp.read_register(0x00), 0x00);
+        assert_eq!(bus.timers.peek_output(2), 1);
     }
 }

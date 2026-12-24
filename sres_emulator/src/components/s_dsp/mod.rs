@@ -262,10 +262,14 @@ impl NoiseGenerator {
     /// Updates the noise generator state based on the given frequency setting
     /// Returns the current noise bits
     fn generate(&mut self, noise_frequency: u8) -> u16 {
-        self.counter = self.counter.wrapping_add(1);
         let noise_rate_divider = NOISE_RATE_DIVIDERS[noise_frequency as usize];
+        if noise_rate_divider == 0 {
+            return self.bits;
+        }
+        self.counter = self.counter.wrapping_add(1);
         // Only update noise when counter reaches the divider
-        if noise_rate_divider > 0 && self.counter >= noise_rate_divider {
+        if self.counter >= noise_rate_divider {
+            self.counter = 0;
             let noise_bit = self.bits.bit(14) ^ self.bits.bit(13);
             self.bits = (self.bits << 1).with_bit(0, noise_bit);
             if self.bits == 0 {

@@ -23,7 +23,7 @@ Catch-up matches Mesen2 `SpcClockSpeedAdjustment` (+40 Hz).
 1. `$F4–$F7` writes enqueue on `channel_out_pending` at the write-cycle SPC time. `promote_channel_out` runs after `catch_up_to_master_clock` inside `catch_up_and_promote_channel_out`. Atomic SPC `step` would otherwise expose the write up to one instruction early.
 2. `peek_apuio` does not call `promote_channel_out`, so it may lag a CPU `read()` while writes are pending. Batched `read()` flush before APUIO: `main_bus/devices.rs`.
 3. Timer enable 0→1 resets interval and output; the base counter still advances while disabled (`ApuTimer::enable` / `update`).
-4. `$F1` `clear_apuio12` zeros `channel_in[0]`/`[1]` and `clear_channel_out` on channels 0 and 2 (drops pending). `clear_apuio34` zeros `channel_in[2]`/`[3]` only.
+4. `$F1` `clear_apuio12` zeros `channel_in[0]`/`[1]` and `clear_apuio34` zeros `channel_in[2]`/`[3]`; `channel_out` is unchanged.
 5. `AudioBuffer` at `MAX_AUDIO_BUFFER_SIZE` (32000) is `clear()`ed and an error is logged (`update_clock`).
 6. Direct `Spc700::step` tests must call `promote_channel_out` before inspecting `channel_out`.
 7. `$F2` reads return the last written byte, including bit 7 (ares `io.dspAddress`). Nesdev says bit 7 reads 0; `ADC $F2,#$10` / `CMP $F2,#$8F` never exits if it is masked. DSP access still uses bits 0–6; bit 7 only blocks `$F3` writes.
