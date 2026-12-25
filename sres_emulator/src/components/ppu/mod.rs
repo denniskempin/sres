@@ -41,7 +41,6 @@ pub enum BackgroundId {
 }
 
 pub struct Ppu {
-    disabled: bool,
     headless: bool,
     state: PpuState,
     debug_event_collector: DebugEventCollectorRef<()>,
@@ -49,6 +48,7 @@ pub struct Ppu {
 
 #[derive(Encode, Decode)]
 pub struct PpuState {
+    disabled: bool,
     vram: Vram,
     bgmode: BgMode,
     current_clock: ClockInfo,
@@ -83,6 +83,7 @@ pub struct PpuState {
 impl Default for PpuState {
     fn default() -> Self {
         Self {
+            disabled: false,
             vram: Vram::new(),
             bgmode: BgMode::Mode0,
             bg3_priority: false,
@@ -209,7 +210,7 @@ impl BusDeviceU24 for Ppu {
     }
 
     fn update_clock(&mut self, new_clock: ClockInfo) {
-        if self.disabled {
+        if self.state.disabled {
             return;
         }
         if new_clock.v != self.state.last_drawn_scanline {
@@ -240,7 +241,6 @@ impl Ppu {
 
     pub fn with_collector(debug_event_collector: DebugEventCollectorRef<()>) -> Self {
         Self {
-            disabled: false,
             headless: false,
             state: PpuState::default(),
             debug_event_collector,
@@ -543,7 +543,7 @@ impl Ppu {
     /// +--------- Force blanking
     fn write_inidisp(&mut self, value: u8) {
         log::info!("INIDISP = {value:08b}");
-        self.disabled = value.bit(7);
+        self.state.disabled = value.bit(7);
         if value.bits(0..=3) != 0xF {
             self.report_unimplemented(UnimplementedBehavior::PpuInidispBrightness);
         }
@@ -1369,5 +1369,44 @@ mod tests {
             assert!(bg.tileset_addr.0 <= 0x7FFF);
         }
         ppu.draw_scanline(0);
+    }
+
+    #[test]
+    fn reset_clears_forced_blank_disabled_state() {
+        let mut ppu = Ppu::new();
+        ppu.write(AddressU24::new(0, 0x2100), 0x8F);
+        assert!(ppu.state.disabled);
+
+        // While forced blank is set, update_clock does not advance current_clock.
+        ppu.update_clock(ClockInfo::from_master_clock(2000));
+        assert_eq!(ppu.state.current_clock.master_clock, 0);
+
+        ppu.reset();
+        assert!(!ppu.state.disabled);
+
+        // After reset, update_clock advances current_clock normally.
+        ppu.update_clock(ClockInfo::from_master_clock(2000));
+        assert_eq!(ppu.state.current_clock.master_clock, 2000);
+    }
+
+    #[test]
+    fn save_and_load_state_preserves_forced_blank_disabled_state() {
+        let mut ppu = Ppu::new();
+        ppu.write(AddressU24::new(0, 0x2100), 0x8F);
+        let saved_disabled = ppu.save_state();
+
+        let mut restored = Ppu::new();
+        assert!(!restored.state.disabled);
+        restored.load_state(&saved_disabled).unwrap();
+        assert!(restored.state.disabled);
+        restored.update_clock(ClockInfo::from_master_clock(2000));
+        assert_eq!(restored.state.current_clock.master_clock, 0);
+
+        ppu.write(AddressU24::new(0, 0x2100), 0x0F);
+        let saved_enabled = ppu.save_state();
+        restored.load_state(&saved_enabled).unwrap();
+        assert!(!restored.state.disabled);
+        restored.update_clock(ClockInfo::from_master_clock(2000));
+        assert_eq!(restored.state.current_clock.master_clock, 2000);
     }
 }
