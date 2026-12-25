@@ -45,11 +45,10 @@ impl Operand {
             Self::Register(register) => DecodedOperand::Register(*register),
             Self::Const(value) => DecodedOperand::Const(*value),
             Self::InMemory(mode) => DecodedOperand::InMemory(*mode, mode.decode(cpu)),
-            Self::JumpAddress(mode) => DecodedOperand::JumpAddress(*mode, mode.decode(cpu)),
+            Self::JumpAddress(mode) => DecodedOperand::JumpAddress(mode.decode(cpu)),
             Self::Relative => {
                 let relative = cpu.fetch_program_u8() as i8;
                 DecodedOperand::Relative(
-                    relative,
                     cpu.pc
                         .add(1_u16, Wrap::NoWrap)
                         .add_signed(relative.into(), Wrap::NoWrap),
@@ -153,8 +152,8 @@ pub enum DecodedOperand {
     Register(Register),
     Const(u8),
     InMemory(AddressMode, AddressU16),
-    JumpAddress(AddressMode, AddressU16),
-    Relative(i8, AddressU16),
+    JumpAddress(AddressU16),
+    Relative(AddressU16),
     Carry,
     BitInMemory(AddressU16, usize),
     BitInMemoryInv(AddressU16, usize),
@@ -183,8 +182,8 @@ impl DecodedOperand {
                 value
             }
             Self::InMemory(_, addr) => cpu.bus.cycle_read_u8(*addr),
-            Self::JumpAddress(_, addr) => addr.0.low_byte(),
-            Self::Relative(_, addr) => addr.0.low_byte(),
+            Self::JumpAddress(addr) => addr.0.low_byte(),
+            Self::Relative(addr) => addr.0.low_byte(),
             Self::Carry => cpu.status.into(),
             Self::BitInMemory(addr, _bit) => cpu.bus.cycle_read_u8(*addr),
             Self::BitInMemoryInv(addr, _bit) => !cpu.bus.cycle_read_u8(*addr),
@@ -207,8 +206,8 @@ impl DecodedOperand {
                 cpu.bus.cycle_write_u8(*addr, value)
             }
             Self::InMemory(_, addr) => cpu.bus.cycle_write_u8(*addr, value),
-            Self::JumpAddress(_, _) => panic!("read only"),
-            Self::Relative(_, _addr) => panic!("read only"),
+            Self::JumpAddress(_) => panic!("read only"),
+            Self::Relative(_) => panic!("read only"),
             Self::Carry => cpu.status = value.into(),
             Self::BitInMemory(addr, _bit) => {
                 cpu.bus.cycle_write_u8(*addr, value);
@@ -240,11 +239,6 @@ impl DecodedOperand {
     }
 
     #[inline]
-    pub fn is_in_memory(&self) -> bool {
-        matches!(self, Self::InMemory(_, _))
-    }
-
-    #[inline]
     pub fn load_u16(&self, cpu: &mut Spc700<impl Spc700Bus>) -> u16 {
         u16::from_le_bytes([self.load(cpu), self.load_high(cpu)])
     }
@@ -258,8 +252,8 @@ impl DecodedOperand {
     #[inline]
     pub fn load_high(&self, cpu: &mut Spc700<impl Spc700Bus>) -> u8 {
         match self {
-            Self::JumpAddress(_, addr) => addr.0.high_byte(),
-            Self::Relative(_, addr) => addr.0.high_byte(),
+            Self::JumpAddress(addr) => addr.0.high_byte(),
+            Self::Relative(addr) => addr.0.high_byte(),
             Self::InMemory(mode, addr) => cpu.bus.cycle_read_u8(addr.add(1_u16, mode.wrap_mode())),
             Self::Register(Register::YA) => cpu.y,
             _ => panic!("Not a u16 operand"),

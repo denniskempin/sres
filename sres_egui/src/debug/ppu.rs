@@ -11,9 +11,9 @@ use egui::Vec2;
 use egui_extras::Column;
 use egui_extras::TableBuilder;
 use sres_emulator::common::clock::ClockInfo;
-use sres_emulator::components::ppu::BackgroundId;
-use sres_emulator::components::ppu::PpuDebug;
-use sres_emulator::components::ppu::VramRenderSelection;
+use sres_emulator::debugger::BackgroundId;
+use sres_emulator::debugger::PpuDebug;
+use sres_emulator::debugger::VramRenderSelection;
 use sres_emulator::System;
 
 use crate::util::EguiImageImpl;

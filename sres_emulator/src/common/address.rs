@@ -181,10 +181,18 @@ impl From<AddressU16> for u32 {
     }
 }
 
-#[derive(Copy, Clone, Debug, Default, Encode, Decode)]
-pub struct AddressU15(pub u16);
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Encode, Decode)]
+pub struct AddressU15(u16);
 
 impl AddressU15 {
+    pub const fn new(value: u16) -> Self {
+        Self(value & 0x7FFF)
+    }
+
+    pub const fn value(self) -> u16 {
+        self.0
+    }
+
     pub fn set_low_byte(&mut self, value: u8) {
         self.0.set_low_byte(value);
     }
@@ -260,9 +268,11 @@ mod tests {
 
     #[test]
     fn address_u15_masks_bit_15() {
-        assert_eq!(AddressU15::from(0xFFFFu16).0, 0x7FFF);
-        assert_eq!(AddressU15::from(0x8000u16).0, 0x0000);
-        assert_eq!(usize::from(AddressU15(0xFFFF)), 0x7FFF);
-        assert_eq!(usize::from(AddressU15(0x8000)), 0x0000);
+        assert_eq!(AddressU15::new(0xFFFF).value(), 0x7FFF);
+        assert_eq!(AddressU15::new(0x8000).value(), 0x0000);
+        assert_eq!(AddressU15::from(0xFFFFu16).value(), 0x7FFF);
+        assert_eq!(AddressU15::from(0x8000u16).value(), 0x0000);
+        assert_eq!(usize::from(AddressU15::new(0xFFFF)), 0x7FFF);
+        assert_eq!(usize::from(AddressU15::new(0x8000)), 0x0000);
     }
 }

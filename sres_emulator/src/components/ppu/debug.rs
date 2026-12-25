@@ -84,7 +84,7 @@ impl PpuDebug<'_> {
     pub fn vram_tile_info(&self, selection: VramRenderSelection, tile_idx: u32) -> String {
         let (bit_depth, tileset_addr, _) = self.vram_selection_params(selection);
         let words_per_tile = Self::words_per_tile(bit_depth);
-        let tile_word_addr = tileset_addr.0 as u32 + tile_idx * words_per_tile;
+        let tile_word_addr = tileset_addr.value() as u32 + tile_idx * words_per_tile;
         format!("Tile #{tile_idx}\nVRAM word addr: 0x{tile_word_addr:04X}")
     }
 
@@ -115,7 +115,7 @@ impl PpuDebug<'_> {
     fn vram_num_rows(bit_depth: BitDepth, tileset_addr: AddressU15) -> u32 {
         const VRAM_SIZE: u32 = 0x8000;
         let words_per_tile = Self::words_per_tile(bit_depth);
-        let remaining_words = VRAM_SIZE.saturating_sub(tileset_addr.0 as u32);
+        let remaining_words = VRAM_SIZE.saturating_sub(tileset_addr.value() as u32);
         let total_tiles = remaining_words / words_per_tile;
         total_tiles.div_ceil(16)
     }

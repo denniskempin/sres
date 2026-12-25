@@ -46,18 +46,6 @@ impl Clock {
         }
     }
 
-    pub fn from_master_clock(master_clock: u64) -> Self {
-        let clock = ClockInfo::from_master_clock(master_clock);
-
-        Self {
-            master_clock,
-            v: clock.v,
-            h_counter: clock.h_counter,
-            f: clock.f,
-            ..Default::default()
-        }
-    }
-
     pub fn bus_peek(&self, addr: AddressU24) -> Option<u8> {
         match addr.offset {
             0x4210 => self.peek_rdnmi(),

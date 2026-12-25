@@ -15,8 +15,6 @@ use self::cgram::CgRam;
 pub use self::debug::PpuDebug;
 pub use self::debug::VramRenderSelection;
 use self::oam::Oam;
-pub use self::oam::Sprite;
-pub use self::oam::SpriteSize;
 use self::vram::Vram;
 use crate::common::address::AddressU15;
 use crate::common::address::AddressU24;
@@ -1365,8 +1363,8 @@ mod tests {
         ppu.write(AddressU24::new(0, 0x212C), 0x0F);
 
         for bg in &ppu.state.backgrounds {
-            assert!(bg.tilemap_addr.0 <= 0x7FFF);
-            assert!(bg.tileset_addr.0 <= 0x7FFF);
+            assert!(bg.tilemap_addr.value() <= 0x7FFF);
+            assert!(bg.tileset_addr.value() <= 0x7FFF);
         }
         ppu.draw_scanline(0);
     }

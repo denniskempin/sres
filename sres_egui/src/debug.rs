@@ -24,7 +24,6 @@ use memory::MemoryViewer;
 use ppu::PpuDebugWindow;
 use sres_emulator::common::address::AddressU16;
 use sres_emulator::common::address::AddressU24;
-use sres_emulator::common::bus::Bus;
 use sres_emulator::common::util::RingBuffer;
 use sres_emulator::debugger::BreakReason;
 use sres_emulator::ExecutionResult;
@@ -144,7 +143,7 @@ impl DebugUi {
         self.selected_memory_location = InternalLink::None;
 
         self.memory_viewer
-            .show(ctx, |addr| emulator.cpu.bus.peek_u8(addr));
+            .show(ctx, |addr| emulator.debug().peek_u8(addr));
     }
 
     pub fn right_debug_panel(&mut self, ui: &mut Ui, emulator: &System) {

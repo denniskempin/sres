@@ -12,12 +12,12 @@ Debugger panels composed by parent `DebugUi` (`debug.rs`). Inspection is peek-on
 | `memory.rs` | `MemoryViewer` 24-bit hex dump |
 | `log_viewer.rs` | `LogViewer` over `debugger.log` |
 | `unimplemented.rs` | `UnimplementedViewer` hit counts; checkbox toggles `EventFilter::Unimplemented` on `break_points` |
-| `syntax.rs` | `cpu_disassembly_line`, `log_line`, `ADDR_ANNOTATIONS` |
+| `syntax.rs` | `cpu_disassembly_line`, `log_line` (MMIO names from `sres_emulator::debugger::mmio_register_name`) |
 | `event.rs` | `event_filter_widget`, `EventFilterInputState` |
 
 ## Behaviors & Gotchas
 
-1. Panels do not call `execute_*` or `cpu.step()`. `MemoryViewer::show` takes `peek: Fn(AddressU24) -> Option<u8>` (`memory.rs:39`); `None` prints `XX` (`memory.rs:75`). CPU lookahead uses `CpuDebug::peek_next_operations` (`cpu.rs:39`). PPU/APU take `PpuDebug` / `ApuDebug` from `emulator.debug()` (`ppu.rs:72-76`, `apu.rs:32-33`). CPU registers use `emulator.cpu.debug()` (`cpu.rs:16`), not `SystemDebug`.
+1. Panels do not call `execute_*` or `cpu.step()`. `MemoryViewer::show` takes `peek: Fn(AddressU24) -> Option<u8>` (`memory.rs:39`); `None` prints `XX` (`memory.rs:75`). CPU lookahead and registers use `emulator.debug().cpu()` (`cpu.rs:16,36`). PPU/APU take `PpuDebug` / `ApuDebug` from `emulator.debug()` (`ppu.rs:72-76`, `apu.rs:32-33`).
 2. `disassembly_widget` walks `debugger().cpu_trace().skip(100)` then peeks 20 ops (`cpu.rs:36-40`). `cpu_trace` is newest-first (`RingBuffer::push` front); skip drops the 100 newest `CpuEvent::Step` entries. With fewer than 100 logged CPU steps the history block is empty.
 3. Step / Step Frame / Step Scanline in `debug_controls_widget` are enabled only while paused and return `DebugCommand` (`cpu.rs:52-81`).
 4. `event_filter_widget` mutates the `Vec<EventFilter>` the caller passes and reads caller-owned `EventFilterInputState`: parent right panel uses `break_points` (`debug.rs:167-171`); `LogViewer` uses `log_points` (`log_viewer.rs:40`). Quick-add "Step" pushes `CpuProgramCounter(0..u32::MAX)` / `Spc700ProgramCounter(0..u16::MAX)`, not `EventFilter::CpuStep` / `Spc700Step` (`event.rs:88`, `event.rs:115`).

@@ -9,7 +9,7 @@ use egui::OpenUrl;
 use egui::RichText;
 use egui::Sense;
 use egui::Ui;
-use sres_emulator::components::cartridge::Cartridge;
+use sres_emulator::Cartridge;
 
 use crate::embedded_roms::RomFileInfo;
 use crate::embedded_roms::EMBEDDED_ROMS;

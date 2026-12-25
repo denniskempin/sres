@@ -22,7 +22,7 @@ impl Vram {
     pub fn new() -> Self {
         Self {
             memory: vec![0; VRAM_SIZE],
-            current_addr: AddressU15(0),
+            current_addr: AddressU15::new(0),
             read_latch: false,
             increment_mode: false,
             increment_amount: 1,
@@ -151,8 +151,8 @@ mod tests {
         vram.write_vmdatal(0x34);
         vram.write_vmdatah(0x12);
 
-        assert_eq!(vram[AddressU15(0x7FFF)], 0x1234);
-        assert_eq!(vram[AddressU15(0xFFFF)], 0x1234);
-        assert_eq!(vram[AddressU15(0x8000)], vram[AddressU15(0x0000)]);
+        assert_eq!(vram[AddressU15::new(0x7FFF)], 0x1234);
+        assert_eq!(vram[AddressU15::new(0xFFFF)], 0x1234);
+        assert_eq!(vram[AddressU15::new(0x8000)], vram[AddressU15::new(0x0000)]);
     }
 }

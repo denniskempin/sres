@@ -4,11 +4,14 @@
 mod brr;
 mod pitch;
 mod test;
-pub mod voice;
+mod voice;
 
 use intbits::Bits;
 
-use self::voice::Voice;
+pub use self::voice::AudioRingBuffer;
+pub use self::voice::GainMode;
+pub use self::voice::Voice;
+pub use self::voice::OUTX_BUFFER_SIZE;
 use crate::common::debug_events::noop_collector;
 use crate::common::debug_events::DebugEventCollectorRef;
 use crate::common::uint::U8Ext;

@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 
-use sres_emulator::apu::AudioBuffer;
 use sres_emulator::common::test_util::compare_wav_against_golden;
 use sres_emulator::common::util::format_memory;
-use sres_emulator::components::cartridge::Cartridge;
 use sres_emulator::debugger::EventFilter;
+use sres_emulator::AudioBuffer;
+use sres_emulator::Cartridge;
 use sres_emulator::System;
 
 #[test]

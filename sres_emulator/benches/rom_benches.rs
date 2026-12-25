@@ -6,7 +6,7 @@ extern crate test;
 
 use std::path::PathBuf;
 
-use sres_emulator::components::cartridge::Cartridge;
+use sres_emulator::Cartridge;
 use sres_emulator::System;
 use test::Bencher;
 

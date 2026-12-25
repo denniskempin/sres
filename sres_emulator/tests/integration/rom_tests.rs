@@ -9,13 +9,13 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use sres_emulator::common::address::AddressU24;
-use sres_emulator::common::bus::Bus;
 use sres_emulator::common::logging;
 use sres_emulator::common::util::format_memory;
-use sres_emulator::components::cartridge::Cartridge;
-use sres_emulator::components::cpu::CpuState;
-use sres_emulator::components::spc700::Spc700State;
-use sres_emulator::CpuT;
+use sres_emulator::debugger::mmio_register_address;
+use sres_emulator::debugger::CpuState;
+use sres_emulator::debugger::Spc700State;
+use sres_emulator::Cartridge;
+use sres_emulator::ExecutionResult;
 use sres_emulator::System;
 use sres_emulator::SystemDebug;
 use sres_emulator::TraceStep;
@@ -156,8 +156,8 @@ fn run_rom_test(test_name: &str) {
     let mut system = System::with_cartridge(&Cartridge::with_sfc_file(&rom_path).unwrap());
     // CPUMSC reads 0x93 from $000000 at the first instruction. I cannot figure out why, it
     // should be mapped to RAM.
-    system.cpu.bus.cycle_write_u8(0x000000.into(), 0x93);
-    system.cpu.reset();
+    system.debug_write_u8(0x000000.into(), 0x93);
+    system.reset();
 
     let cpu_steps = SystemDebug::cpu_step_iter(&mut system);
     for (line_num, (expected_line, actual_line)) in trace_log_from_xz_file(&trace_path)
@@ -180,7 +180,7 @@ fn run_rom_test_with_spc700_trace(test_name: &str) {
 
     // CPUMSC reads 0x93 from $000000 at the first instruction. I cannot figure out why, it
     // should be mapped to RAM.
-    system.cpu.bus.bus_write(0x000000.into(), 0x93);
+    system.debug_write_u8(0x000000.into(), 0x93);
 
     let mut trace_steps = SystemDebug::trace_step_iter(&mut system);
     let mut pending_cpu: VecDeque<CpuState> = VecDeque::new();
@@ -266,22 +266,29 @@ fn is_cpu_apuio_access(cpu: &CpuState) -> bool {
         .unwrap_or(false)
 }
 
+fn peek_range(system: &System, range: std::ops::RangeInclusive<u32>) -> Vec<u8> {
+    let debug = system.debug();
+    range
+        .map(|addr| debug.peek_u8(addr.into()).unwrap_or_default())
+        .collect()
+}
+
 #[test]
 pub fn test_dma_vram() {
     // This rom will generate a test sequence 0x00..0xFF in WRAM at 0x0000, then copies it into VRAM via
     // a DMA transfer and copies it back into WRAM at 0x0100.
-    let cpu = run_test_rom("dma_vram");
+    let system = run_test_rom("dma_vram");
     let expected: Vec<u8> = (0x00..=0xFF).collect();
 
     // Validate the test sequence at 0x0000
     assert_eq!(
-        format_memory(&cpu.bus.peek_range(0x0000..=0x00FF)),
+        format_memory(&peek_range(&system, 0x0000..=0x00FF)),
         format_memory(&expected),
     );
 
     // Validate the test sequence after it's copied back into WRAM at 0x0100
     assert_eq!(
-        format_memory(&cpu.bus.peek_range(0x0100..=0x01FF)),
+        format_memory(&peek_range(&system, 0x0100..=0x01FF)),
         format_memory(&expected),
     );
 }
@@ -290,18 +297,18 @@ pub fn test_dma_vram() {
 pub fn test_dma_cgram() {
     // This rom will generate a test sequence 0x00..0xFF in WRAM at 0x0000, then copies it into CGRAM via
     // a DMA transfer and copies it back into WRAM at 0x0100.
-    let cpu = run_test_rom("dma_cgram");
+    let system = run_test_rom("dma_cgram");
     let expected: Vec<u8> = (0x00..=0xFF).collect();
 
     // Validate the test sequence at 0x0000
     assert_eq!(
-        format_memory(&cpu.bus.peek_range(0x0000..=0x00FF)),
+        format_memory(&peek_range(&system, 0x0000..=0x00FF)),
         format_memory(&expected),
     );
 
     // Validate the test sequence after it's copied back into WRAM at 0x0100
     assert_eq!(
-        format_memory(&cpu.bus.peek_range(0x0100..=0x01FF)),
+        format_memory(&peek_range(&system, 0x0100..=0x01FF)),
         format_memory(&expected),
     );
 }
@@ -310,38 +317,38 @@ pub fn test_dma_cgram() {
 pub fn test_dma_oam() {
     // This rom will generate a test sequence 0x00..0xFF in WRAM at 0x0000, then copies it into OAM via
     // a DMA transfer and copies it back into WRAM at 0x0100.
-    let cpu = run_test_rom("dma_oam");
+    let system = run_test_rom("dma_oam");
     let expected: Vec<u8> = (0x00..=0xFF).collect();
 
     // Validate the test sequence at 0x0000
     assert_eq!(
-        format_memory(&cpu.bus.peek_range(0x0000..=0x00FF)),
+        format_memory(&peek_range(&system, 0x0000..=0x00FF)),
         format_memory(&expected),
     );
 
     // Validate the test sequence after it's copied back into WRAM at 0x0100
     assert_eq!(
-        format_memory(&cpu.bus.peek_range(0x0100..=0x01FF)),
+        format_memory(&peek_range(&system, 0x0100..=0x01FF)),
         format_memory(&expected),
     );
 }
 
 #[test]
 pub fn test_wai_nmi() {
-    let cpu = run_test_rom("wai_nmi");
+    let system = run_test_rom("wai_nmi");
 
     assert_eq!(
-        cpu.bus.peek_u8(AddressU24::new(0, 0x0000)),
+        system.debug().peek_u8(AddressU24::new(0, 0x0000)),
         Some(0xA5),
         "NMI did not run; WAI did not stall until vblank"
     );
     assert_eq!(
-        cpu.bus.peek_u8(AddressU24::new(0, 0x0001)),
+        system.debug().peek_u8(AddressU24::new(0, 0x0001)),
         Some(0xA5),
         "deferred-poll failure signature is $0000 == $A5, $0001 == $00: wake fell through to fetch, lda $0000 read 0, sta $0001 stored 0, then NMI wrote $A5"
     );
 
-    let halt_pc = cpu.debug().state().instruction.address;
+    let halt_pc = system.debug().cpu().state().instruction.address;
     assert!(
         halt_pc.bank == 0 && (0x8000..=0xFFFF).contains(&halt_pc.offset),
         "halt PC {halt_pc} is outside $00:8000-$00FFFF (native NMI vector still $0000?)"
@@ -350,36 +357,35 @@ pub fn test_wai_nmi() {
 
 #[test]
 pub fn test_wai_irq() {
-    let cpu = run_test_rom("wai_irq");
+    let system = run_test_rom("wai_irq");
 
     assert_eq!(
-        cpu.bus.peek_u8(AddressU24::new(0, 0x0000)),
+        system.debug().peek_u8(AddressU24::new(0, 0x0000)),
         Some(0x00),
         "IRQ handler ran; I=1 should skip the vector"
     );
     assert_eq!(
-        cpu.bus.peek_u8(AddressU24::new(0, 0x0001)),
+        system.debug().peek_u8(AddressU24::new(0, 0x0001)),
         Some(0x80),
         "TIMEUP was not set; WAI did not wake on H-IRQ"
     );
 }
 
-fn run_test_rom(test_name: &str) -> CpuT {
+fn run_test_rom(test_name: &str) -> System {
     logging::test_init(false);
 
     let root_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let rom_path = root_dir.join(format!("tests/rom_tests/{test_name}.sfc"));
 
     let mut system = System::with_cartridge(&Cartridge::with_sfc_file(&rom_path).unwrap());
-    system.cpu.reset();
+    system.reset();
 
-    let mut steps = 0u64;
-    while !system.cpu.halted() {
-        assert!(steps < 10_000_000, "ROM did not reach stp");
-        system.cpu.step();
-        steps += 1;
+    for _ in 0..10_000_000 {
+        if matches!(system.execute_one_instruction(), ExecutionResult::Halt) {
+            return system;
+        }
     }
-    system.cpu
+    panic!("ROM did not reach stp");
 }
 
 pub fn trace_log_from_xz_file(path: &Path) -> Result<impl Iterator<Item = Result<CpuState>>> {
@@ -389,7 +395,7 @@ pub fn trace_log_from_xz_file(path: &Path) -> Result<impl Iterator<Item = Result
     let trace_reader = io::BufReader::new(decoder);
     Ok(trace_reader
         .lines()
-        .map(|l| CpuState::parse_mesen_trace(&l?)))
+        .map(|l| CpuState::parse_mesen_trace(&l?, mmio_register_address)))
 }
 
 fn mixed_trace_log_from_xz_file(path: &Path) -> Result<impl Iterator<Item = Result<TraceStep>>> {
@@ -402,7 +408,7 @@ fn mixed_trace_log_from_xz_file(path: &Path) -> Result<impl Iterator<Item = Resu
         Ok(if l.len() < 100 {
             TraceStep::Spc700(Spc700State::parse_mesen_trace(&l)?)
         } else {
-            TraceStep::Cpu(CpuState::parse_mesen_trace(&l)?)
+            TraceStep::Cpu(CpuState::parse_mesen_trace(&l, mmio_register_address)?)
         })
     }))
 }

@@ -15,7 +15,7 @@ use crate::common::clock::ClockInfo;
 use crate::common::debug_events::DebugEventCollectorRef;
 use crate::components::s_dsp::SDspDebug;
 use crate::components::spc700::Spc700;
-use crate::debugger::DebuggerRef;
+use crate::components::spc700::Spc700Event;
 
 // SNES APU sample rate is 32kHz
 pub const APU_SAMPLE_RATE: u32 = 32000;
@@ -23,8 +23,6 @@ pub const APU_SAMPLE_RATE: u32 = 32000;
 pub const MASTER_CLOCK_FREQUENCY: u64 = 21477272;
 // Number of master clock cycles per audio sample
 pub const CYCLES_PER_SAMPLE: u64 = MASTER_CLOCK_FREQUENCY / APU_SAMPLE_RATE as u64;
-// SPC700 CPU clock frequency (2.048 MHz = 32000 * 64)
-pub const SPC_CLOCK_FREQUENCY: u64 = APU_SAMPLE_RATE as u64 * 64;
 
 // Maximum audio buffer size (about 1 second at 32kHz)
 pub const MAX_AUDIO_BUFFER_SIZE: usize = 32000;
@@ -41,15 +39,15 @@ pub struct Apu {
 }
 
 impl Apu {
-    #[allow(clippy::new_without_default)]
-    pub fn new(debugger: DebuggerRef) -> Self {
+    pub fn new(
+        apu_bus_collector: DebugEventCollectorRef<ApuBusEvent>,
+        dsp_collector: DebugEventCollectorRef<()>,
+        spc700_collector: DebugEventCollectorRef<Spc700Event>,
+    ) -> Self {
         Self {
             spc700: Spc700::new(
-                ApuBus::with_dsp_collector(
-                    DebugEventCollectorRef(debugger.clone()),
-                    DebugEventCollectorRef(debugger.clone()),
-                ),
-                DebugEventCollectorRef(debugger.clone()),
+                ApuBus::with_dsp_collector(apu_bus_collector, dsp_collector),
+                spc700_collector,
             ),
             sample_buffer: AudioBuffer::new(),
             last_sample_cycle: 0,
@@ -220,10 +218,10 @@ impl std::ops::Index<usize> for AudioBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::debugger::Debugger;
+    use crate::common::debug_events::noop_collector;
 
     fn apu_with_delayed_volume_write() -> Apu {
-        let mut apu = Apu::new(Debugger::new());
+        let mut apu = Apu::new(noop_collector(), noop_collector(), noop_collector());
         // Unmap IPL ROM so SPC700 executes our test program starting at $FFC0.
         apu.spc700.bus.control.0 = 0x00;
 

@@ -3,11 +3,14 @@
 //! `MainBusEvent` read/write records include `master_clock` at emit time.
 mod dma;
 mod hdma;
+mod mmio;
 mod multiplication;
 
 use dma::DmaController;
 use log::trace;
 
+pub use self::mmio::mmio_register_address;
+pub use self::mmio::mmio_register_name;
 use self::multiplication::MultiplicationUnit;
 use crate::common::address::AddressU24;
 use crate::common::bus::Bus;
@@ -20,7 +23,6 @@ use crate::components::cartridge::Cartridge;
 use crate::components::cartridge::MappingMode;
 use crate::components::clock::Clock;
 use crate::components::cpu::MainBus;
-use crate::debugger::DebuggerRef;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MainBusEvent {
@@ -50,7 +52,12 @@ pub const ROM_SIZE: usize = 0x40_0000;
 pub const WRAM_SIZE: usize = 0x2_0000;
 
 impl<PpuT: BusDeviceU24, ApuT: BusDeviceU24> MainBusImpl<PpuT, ApuT> {
-    pub fn new(cartridge: &Cartridge, ppu: PpuT, apu: ApuT, debugger: DebuggerRef) -> Self {
+    pub fn new(
+        cartridge: &Cartridge,
+        ppu: PpuT,
+        apu: ApuT,
+        debug_event_collector: DebugEventCollectorRef<MainBusEvent>,
+    ) -> Self {
         let mut rom = vec![0; ROM_SIZE];
         let copy_len = cartridge.rom.len().min(ROM_SIZE);
         rom[..copy_len].copy_from_slice(&cartridge.rom[..copy_len]);
@@ -61,11 +68,11 @@ impl<PpuT: BusDeviceU24, ApuT: BusDeviceU24> MainBusImpl<PpuT, ApuT> {
             sram: cartridge.sram.clone(),
             rom,
             clock_speed: 8,
-            dma_controller: DmaController::new(DebugEventCollectorRef(debugger.clone())),
+            dma_controller: DmaController::new(debug_event_collector.clone()),
             ppu,
             apu,
             multiplication: MultiplicationUnit::new(),
-            debug_event_collector: DebugEventCollectorRef(debugger.clone()),
+            debug_event_collector,
             joy1: 0,
             joy2: 0,
             mapping_mode: cartridge.header.mapping_mode,
@@ -601,8 +608,8 @@ mod tests {
 
     #[test]
     fn main_bus_sizes_and_clamps_oversized_rom() {
+        use crate::common::debug_events::noop_collector;
         use crate::components::ppu::Ppu;
-        use crate::debugger::Debugger;
 
         let mut oversized_rom = vec![0xAA; ROM_SIZE + 0x1000];
         oversized_rom[0] = 0x11;
@@ -610,7 +617,7 @@ mod tests {
         oversized_rom[ROM_SIZE] = 0xFF;
 
         let cartridge = Cartridge::with_program(&oversized_rom);
-        let bus = MainBusImpl::new(&cartridge, Ppu::new(), Ppu::new(), Debugger::new());
+        let bus = MainBusImpl::new(&cartridge, Ppu::new(), Ppu::new(), noop_collector());
 
         assert_eq!(bus.rom.len(), ROM_SIZE);
         assert_eq!(bus.wram.len(), WRAM_SIZE);
