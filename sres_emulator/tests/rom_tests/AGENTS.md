@@ -1,6 +1,6 @@
 # `sres_emulator/tests/rom_tests`
 
-Assets for CPU trace-comparison and ROM-outcome tests driven by `../integration/rom_tests.rs`. `SyncSystem` vs `System` mapping is in root Testing Strategy.
+Assets for CPU trace-comparison and ROM-outcome tests driven by `../integration/rom_tests.rs`.
 
 ## Files
 
@@ -26,7 +26,7 @@ Assets for CPU trace-comparison and ROM-outcome tests driven by `../integration/
 ## Integration
 
 - Crate test binary `integration` (`rom_tests` module in `sres_emulator/tests/integration/rom_tests.rs`).
-- CPU-only traces: `Cartridge::with_sfc_file` into `SyncSystem`, then `cpu_step_iter` vs `trace_log_from_xz_file`.
+- CPU-only traces: `Cartridge::with_sfc_file` into `System`, then `cpu_step_iter` vs `trace_log_from_xz_file`.
 - `play_noise`: `trace_step_iter` vs `mixed_trace_log_from_xz_file`.
 - Outcome: `run_test_rom` until `halted()`, asserting `< 10_000_000` steps. `dma_vram`, `dma_cgram`, `dma_oam` compare WRAM `$0000` and `$0100` after DMA copy-back. `wai_nmi` checks `$0000`/`$0001` == `$A5` and halt PC in `$00:8000–$00FFFF`. `wai_irq` checks `$0000` == 0 and `$0001` == `$80`.
 

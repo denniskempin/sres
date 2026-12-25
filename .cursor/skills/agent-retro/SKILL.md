@@ -48,7 +48,7 @@ Cap: at most 5 `AGENTS.md` edits and 2 skill create/improve items. Prefer deleti
 | Kind | Home |
 |------|------|
 | Durable fact that `ls` / one `rg` cannot reproduce | Nearest directory `AGENTS.md` (`Behaviors & Gotchas`, `Gaps`, `Tests`) |
-| Cross-cutting policy, commands, system variants, test taxonomy | Root `AGENTS.md` |
+| Cross-cutting policy, commands, test taxonomy | Root `AGENTS.md` |
 | Hardware register semantics | Pointer to `docs/index.md`, never a new extract |
 | Multi-step procedure the agent should not invent | Skill (improve existing first) |
 | User preference or one-off task detail | Nowhere in this skill |
@@ -68,7 +68,7 @@ Every proposal must pass all of these:
 | Conversation friction | Reject (too specific) | Accept (class of work) |
 |-----------------------|-----------------------|------------------------|
 | HDMA work for one game, agent put it in `ppu/` | "When adding HDMA for that ROM, edit `ppu/`" | Unimplemented `$4200`-range MMIO belongs in `main_bus/`; components never own it. `Gaps` already lists HDMA — add a procedure skill only if the *implementation sequence* is reused |
-| Trace mismatch on one CPU test | "Use `SyncSystem` for that test ROM" | Trace-comparison tests use `SyncSystem` (root Testing Strategy). If that row exists, fix discoverability, do not duplicate |
+| Snapshot test failed with missing ROM | "Construct `Ppu` directly for that scene" | Snapshot tests construct `Ppu` directly (root Testing Strategy). If that row exists, fix discoverability, do not duplicate |
 | Agent guessed a nextest filter | "The command for this file is …" | Directory `## Tests` must include the exact filtered command that runs today |
 | Agent updated one PPU snapshot by hand | Skill named after that snapshot | Skill only if golden-image update is a reused multi-step procedure (regenerate, inspect `.actual.png`, commit). Name the test type, not the asset |
 | Agent tried `bass -o` then ca65 for one DMA ROM | Skill `assemble-dma-wram` plus the same `bass` flags in root `AGENTS.md` | One `## Tests` / Environment Gotchas line: `bass foo.asm` from the source dir, no `-o`. A skill only if assemble → commit binary → wire driver is a reused procedure; then `AGENTS.md` points at the skill |

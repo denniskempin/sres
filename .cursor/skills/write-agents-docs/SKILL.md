@@ -17,7 +17,7 @@ Highest value per token: facts that cannot be inferred from the code in one step
 
 | Level | Holds | Voice |
 |-------|-------|-------|
-| Root `AGENTS.md` | Commands, layer diagram, system variants, test taxonomy, error-handling policy, environment gotchas. The only place cross-cutting patterns are explained. | Imperative |
+| Root `AGENTS.md` | Commands, layer diagram, test taxonomy, error-handling policy, environment gotchas. The only place cross-cutting patterns are explained. | Imperative |
 | Directory `AGENTS.md` | What the directory is, what each file owns, non-obvious behaviors, unimplemented hardware, how to run its tests. Names a root pattern and links up; never re-explains it. | Declarative ("`main_bus` runs DMA before the clock tick") |
 | `//!` header | 1 to 4 lines: what the file owns and the one thing to know before editing it. | Declarative |
 
@@ -25,7 +25,7 @@ Rules:
 - One home per fact. Everywhere else is a pointer. Anti-pattern: repeating the `$2100`/`$4200` register routing table in root `AGENTS.md`, a directory `AGENTS.md`, and the code-review skill's review guide.
 - Inferable-content test: if `ls` or one `rg` reproduces it, it does not go in `AGENTS.md`. Anti-pattern: the 30-row register-to-handler table in `sres_emulator/src/components/ppu/AGENTS.md`. Register semantics live in `docs/index.md`.
 - A rule that clippy, a test, or `sres_emulator/src/components/mod.rs` already enforces gets one line pointing at the enforcement.
-- A leaf never contradicts the root silently. When it must differ, name the exception and the reason: "Trace tests here use `SyncSystem`, not the default `System`, because batched updates shift register-boundary timing."
+- A leaf never contradicts the root silently. When it must differ, name the exception and the reason: "Snapshot tests here construct `Ppu` directly instead of `System` so they can replay recorded mid-frame writes without a ROM."
 
 ## Budgets
 

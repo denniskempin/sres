@@ -79,6 +79,12 @@ impl<BusT: MainBus> Cpu<BusT> {
 
     pub fn reset(&mut self) {
         self.execution_state = ExecutionState::Running;
+        self.emulation_mode = true;
+        self.status = StatusFlags::default();
+        self.d = 0;
+        self.db = 0;
+        self.s = 0x01FF;
+        self.update_register_sizes();
         self.bus.reset();
         self.pc = AddressU24 {
             bank: 0,

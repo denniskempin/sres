@@ -1,5 +1,5 @@
-//! `SystemImpl<PpuT, ApuT>` orchestration: CPU, `MainBusImpl`, debugger, pending framebuffer.
-//! `System` aliases `BatchedSystem`. `debugger().enable()` does not set `debugger_enabled` (per-step device sync).
+//! `System` orchestration: `Cpu<MainBusImpl<Ppu, Apu>>`, `DebuggerRef`, and pending `Framebuffer`.
+//! `execute_*` runs `step()` and latches the framebuffer on vblank rise (`consume_vblank`).
 pub mod apu;
 pub mod common;
 pub mod components;
@@ -28,10 +28,6 @@ use crate::debugger::BreakReason;
 use crate::debugger::Debugger;
 use crate::debugger::DebuggerRef;
 use crate::debugger::EventFilter;
-use crate::main_bus::devices::AsyncBusDeviceU24;
-use crate::main_bus::devices::BatchedBusDeviceU24;
-use crate::main_bus::devices::ManagedBusDeviceU24;
-use crate::main_bus::devices::SyncBusDevice;
 use crate::main_bus::MainBusImpl;
 
 pub enum ExecutionResult {
@@ -40,33 +36,17 @@ pub enum ExecutionResult {
     Break(BreakReason),
 }
 
-pub type CpuT = Cpu<MainBusImpl<BatchedBusDeviceU24<Ppu>, BatchedBusDeviceU24<Apu>>>;
-
-/// System using batched PPU and APU updates for performance.
-pub type BatchedSystem = SystemImpl<BatchedBusDeviceU24<Ppu>, BatchedBusDeviceU24<Apu>>;
-
-/// System using synchronous PPU and APU updates on every cycle.
-pub type SyncSystem = SystemImpl<SyncBusDevice<Ppu>, SyncBusDevice<Apu>>;
-
-/// System running the APU on a separate thread.
-pub type AsyncSystem = SystemImpl<AsyncBusDeviceU24<Ppu>, AsyncBusDeviceU24<Apu>>;
-
-/// Default implementation used in UI
-pub type System = BatchedSystem;
+pub type CpuT = Cpu<MainBusImpl<Ppu, Apu>>;
 
 /// Iterates CPU and SPC700 trace steps in chronological order from the debugger log.
-/// When the log has no steps, runs one CPU instruction (see [`SystemImpl::execute_one_instruction`]).
+/// When the log has no steps, runs one CPU instruction (see [`System::execute_one_instruction`]).
 ///
 /// Created with [`SystemDebug::trace_step_iter`].
-pub struct TraceStepIter<'a, PpuT: ManagedBusDeviceU24<Ppu>, ApuT: ManagedBusDeviceU24<Apu>> {
-    system: &'a mut SystemImpl<PpuT, ApuT>,
+pub struct TraceStepIter<'a> {
+    system: &'a mut System,
 }
 
-impl<'a, PpuT, ApuT> Iterator for TraceStepIter<'a, PpuT, ApuT>
-where
-    PpuT: ManagedBusDeviceU24<Ppu>,
-    ApuT: ManagedBusDeviceU24<Apu>,
-{
+impl Iterator for TraceStepIter<'_> {
     type Item = TraceStep;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -82,107 +62,49 @@ where
     }
 }
 
-pub struct SystemImpl<PpuT: ManagedBusDeviceU24<Ppu>, ApuT: ManagedBusDeviceU24<Apu>> {
-    pub cpu: Cpu<MainBusImpl<PpuT, ApuT>>,
+pub struct System {
+    pub cpu: Cpu<MainBusImpl<Ppu, Apu>>,
     debugger: DebuggerRef,
-    debugger_enabled: bool,
     has_pending_video_frame: bool,
     pending_video_frame: Framebuffer,
 }
 
-impl<PpuT: ManagedBusDeviceU24<Ppu>, ApuT: ManagedBusDeviceU24<Apu>> SystemImpl<PpuT, ApuT> {
-    pub fn with_cpu(cpu: Cpu<MainBusImpl<PpuT, ApuT>>, debugger: DebuggerRef) -> Self {
-        let mut system = SystemImpl {
+impl System {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self::with_cartridge(&Cartridge::default())
+    }
+
+    pub fn with_cartridge(cartridge: &Cartridge) -> Self {
+        let debugger = Debugger::new();
+        Self::with_cpu(
+            Cpu::new(
+                MainBusImpl::new(
+                    cartridge,
+                    Ppu::with_collector(DebugEventCollectorRef(debugger.clone())),
+                    Apu::new(debugger.clone()),
+                    debugger.clone(),
+                ),
+                DebugEventCollectorRef(debugger.clone()),
+            ),
+            debugger,
+        )
+    }
+
+    pub fn with_cpu(cpu: Cpu<MainBusImpl<Ppu, Apu>>, debugger: DebuggerRef) -> Self {
+        let mut system = System {
             cpu,
             debugger,
-            debugger_enabled: false,
             has_pending_video_frame: false,
             pending_video_frame: Framebuffer::default(),
         };
         system.cpu.reset();
         system
     }
-}
 
-impl BatchedSystem {
-    #[allow(clippy::new_without_default)]
-    pub fn new() -> Self {
-        Self::with_cartridge(&Cartridge::default())
-    }
-
-    pub fn with_cartridge(cartridge: &Cartridge) -> Self {
-        let debugger = Debugger::new();
-        Self::with_cpu(
-            Cpu::new(
-                MainBusImpl::new(
-                    cartridge,
-                    BatchedBusDeviceU24::new(Ppu::with_collector(DebugEventCollectorRef(
-                        debugger.clone(),
-                    ))),
-                    BatchedBusDeviceU24::new(Apu::new(debugger.clone())),
-                    debugger.clone(),
-                ),
-                DebugEventCollectorRef(debugger.clone()),
-            ),
-            debugger,
-        )
-    }
-}
-
-impl SyncSystem {
-    #[allow(clippy::new_without_default)]
-    pub fn new() -> Self {
-        Self::with_cartridge(&Cartridge::default())
-    }
-
-    pub fn with_cartridge(cartridge: &Cartridge) -> Self {
-        let debugger = Debugger::new();
-        Self::with_cpu(
-            Cpu::new(
-                MainBusImpl::new(
-                    cartridge,
-                    SyncBusDevice::new(Ppu::with_collector(DebugEventCollectorRef(
-                        debugger.clone(),
-                    ))),
-                    SyncBusDevice::new(Apu::new(debugger.clone())),
-                    debugger.clone(),
-                ),
-                DebugEventCollectorRef(debugger.clone()),
-            ),
-            debugger,
-        )
-    }
-}
-
-impl AsyncSystem {
-    #[allow(clippy::new_without_default)]
-    pub fn new() -> Self {
-        Self::with_cartridge(&Cartridge::default())
-    }
-
-    pub fn with_cartridge(cartridge: &Cartridge) -> Self {
-        let debugger = Debugger::new();
-        Self::with_cpu(
-            Cpu::new(
-                MainBusImpl::new(
-                    cartridge,
-                    AsyncBusDeviceU24::new(Ppu::with_collector(DebugEventCollectorRef(
-                        debugger.clone(),
-                    ))),
-                    AsyncBusDeviceU24::new(Apu::new(debugger.clone())),
-                    debugger.clone(),
-                ),
-                DebugEventCollectorRef(debugger.clone()),
-            ),
-            debugger,
-        )
-    }
-}
-
-impl<PpuT: ManagedBusDeviceU24<Ppu>, ApuT: ManagedBusDeviceU24<Apu>> SystemImpl<PpuT, ApuT> {
     fn execute_until<F>(&mut self, should_break: F) -> ExecutionResult
     where
-        F: Fn(&Cpu<MainBusImpl<PpuT, ApuT>>) -> bool,
+        F: Fn(&Cpu<MainBusImpl<Ppu, Apu>>) -> bool,
     {
         loop {
             if self.cpu.halted() {
@@ -196,8 +118,6 @@ impl<PpuT: ManagedBusDeviceU24<Ppu>, ApuT: ManagedBusDeviceU24<Apu>> SystemImpl<
             }
 
             if should_break(&self.cpu) {
-                self.cpu.bus.ppu.sync();
-                self.cpu.bus.apu.sync();
                 return ExecutionResult::Normal;
             }
         }
@@ -217,8 +137,8 @@ impl<PpuT: ManagedBusDeviceU24<Ppu>, ApuT: ManagedBusDeviceU24<Apu>> SystemImpl<
     }
 
     pub fn execute_scanlines(&mut self, count: u64) -> ExecutionResult {
-        let target_scanline = self.cpu.bus.clock_info().v + count;
-        self.execute_until(|cpu| cpu.bus.clock_info().v >= target_scanline)
+        let target_scanline = self.cpu.bus.clock_info().total_scanlines() + count;
+        self.execute_until(|cpu| cpu.bus.clock_info().total_scanlines() >= target_scanline)
     }
 
     pub fn execute_cycles(&mut self, count: u64) -> ExecutionResult {
@@ -227,8 +147,8 @@ impl<PpuT: ManagedBusDeviceU24<Ppu>, ApuT: ManagedBusDeviceU24<Apu>> SystemImpl<
     }
 
     pub fn execute_for_audio_samples(&mut self, count: usize) -> ExecutionResult {
-        let target_sample_count = self.cpu.bus.apu.inner().sample_buffer_size() + count;
-        self.execute_until(|cpu| cpu.bus.apu.inner().sample_buffer_size() >= target_sample_count)
+        let target_sample_count = self.cpu.bus.apu.sample_buffer_size() + count;
+        self.execute_until(|cpu| cpu.bus.apu.sample_buffer_size() >= target_sample_count)
     }
 
     pub fn execute_for_duration(&mut self, seconds: f64) -> ExecutionResult {
@@ -256,19 +176,25 @@ impl<PpuT: ManagedBusDeviceU24<Ppu>, ApuT: ManagedBusDeviceU24<Apu>> SystemImpl<
     }
 
     pub fn swap_audio_buffer(&mut self, buffer: &mut AudioBuffer) {
-        self.cpu.bus.apu.inner_mut().swap_audio_buffer(buffer)
+        self.cpu.bus.apu.swap_audio_buffer(buffer)
     }
 
     pub fn force_headless(&mut self) {
-        self.cpu.bus.ppu.inner_mut().force_headless();
+        self.cpu.bus.ppu.force_headless();
     }
 
     pub fn save_ppu_state(&self) -> Vec<u8> {
-        self.cpu.bus.ppu.inner().save_state()
+        self.cpu.bus.ppu.save_state()
+    }
+
+    pub fn reset(&mut self) {
+        self.cpu.reset();
+        self.has_pending_video_frame = false;
+        self.pending_video_frame = Framebuffer::default();
     }
 
     pub fn debug_until(&mut self, event: EventFilter) -> ExecutionResult {
-        self.debugger_enabled = true;
+        let was_enabled = self.debugger().enabled();
         self.debugger().enable();
         self.debugger().add_break_point(event.clone());
         let result = loop {
@@ -287,34 +213,30 @@ impl<PpuT: ManagedBusDeviceU24<Ppu>, ApuT: ManagedBusDeviceU24<Apu>> SystemImpl<
             }
         };
         self.debugger().remove_break_point(&event);
+        if !was_enabled {
+            self.debugger().disable();
+        }
 
         result
     }
 
     fn step(&mut self) {
         self.cpu.step();
-        if self.debugger_enabled {
-            self.cpu.bus.ppu.sync();
-            self.cpu.bus.apu.sync();
-        }
 
         if self.cpu.bus.consume_vblank() {
-            self.cpu.bus.ppu.sync();
-            self.cpu.bus.apu.sync();
             self.cpu
                 .bus
                 .ppu
-                .inner_mut()
                 .swap_framebuffer(&mut self.pending_video_frame);
             self.has_pending_video_frame = true;
         }
     }
 
     /// Exposes debug information for investigating the system state.
-    pub fn debug(&self) -> SystemDebug<'_, PpuT, ApuT> {
+    pub fn debug(&self) -> SystemDebug<'_> {
         SystemDebug {
-            ppu: self.cpu.bus.ppu.inner(),
-            apu: self.cpu.bus.apu.inner(),
+            ppu: &self.cpu.bus.ppu,
+            apu: &self.cpu.bus.apu,
         }
     }
 
@@ -324,15 +246,12 @@ impl<PpuT: ManagedBusDeviceU24<Ppu>, ApuT: ManagedBusDeviceU24<Apu>> SystemImpl<
     }
 }
 
-pub struct SystemDebug<'a, PpuT: ManagedBusDeviceU24<Ppu> + 'a, ApuT: ManagedBusDeviceU24<Apu> + 'a>
-{
-    ppu: PpuT::InnerRef<'a>,
-    apu: ApuT::InnerRef<'a>,
+pub struct SystemDebug<'a> {
+    ppu: &'a Ppu,
+    apu: &'a Apu,
 }
 
-impl<'a, PpuT: ManagedBusDeviceU24<Ppu> + 'a, ApuT: ManagedBusDeviceU24<Apu> + 'a>
-    SystemDebug<'a, PpuT, ApuT>
-{
+impl<'a> SystemDebug<'a> {
     pub fn ppu(&'a self) -> PpuDebug<'a> {
         self.ppu.debug()
     }
@@ -344,11 +263,9 @@ impl<'a, PpuT: ManagedBusDeviceU24<Ppu> + 'a, ApuT: ManagedBusDeviceU24<Apu> + '
     /// Yields [`TraceStep`] events logged for [`EventFilter::CpuStep`] and [`EventFilter::Spc700Step`],
     /// oldest first. When the debugger log has no such events, advances emulation by one CPU instruction.
     ///
-    /// Call this with `&mut` to the same [`SystemImpl`] you use for [`SystemImpl::debug`]; do not hold a
+    /// Call this with `&mut` to the same [`System`] you use for [`System::debug`]; do not hold a
     /// [`SystemDebug`] from that system across this call (borrow conflict).
-    pub fn trace_step_iter<'s>(
-        system: &'s mut SystemImpl<PpuT, ApuT>,
-    ) -> TraceStepIter<'s, PpuT, ApuT> {
+    pub fn trace_step_iter(system: &mut System) -> TraceStepIter<'_> {
         system.debugger().enable();
         system.debugger().clear_log_points();
         system.debugger().add_log_point(EventFilter::CpuStep);
@@ -356,9 +273,7 @@ impl<'a, PpuT: ManagedBusDeviceU24<Ppu> + 'a, ApuT: ManagedBusDeviceU24<Apu> + '
         TraceStepIter { system }
     }
 
-    pub fn cpu_step_iter<'s>(
-        system: &'s mut SystemImpl<PpuT, ApuT>,
-    ) -> impl Iterator<Item = CpuState> + 's {
+    pub fn cpu_step_iter(system: &mut System) -> impl Iterator<Item = CpuState> + '_ {
         system.debugger().enable();
         system.debugger().clear_log_points();
         system.debugger().add_log_point(EventFilter::CpuStep);
@@ -366,5 +281,94 @@ impl<'a, PpuT: ManagedBusDeviceU24<Ppu> + 'a, ApuT: ManagedBusDeviceU24<Apu> + '
             TraceStep::Cpu(cpu) => cpu,
             TraceStep::Spc700(_) => panic!("Spc700 step in CPU step iterator"),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::address::AddressU24;
+    use crate::common::bus::Bus;
+    use crate::components::spc700::Spc700Bus;
+
+    fn nop_loop_system() -> System {
+        let mut rom = vec![0; 0x8000];
+        // $8000: NOP; BRA -3
+        rom[0] = 0xEA;
+        rom[1] = 0x80;
+        rom[2] = 0xFD;
+        // LoRom reset vector ($00:FFFC -> ROM offset $7FFC) = $8000
+        rom[0x7FFC] = 0x00;
+        rom[0x7FFD] = 0x80;
+        System::with_cartridge(&Cartridge::with_program(&rom))
+    }
+
+    #[test]
+    fn mid_run_reset_clears_apu_and_multiplication_without_underflow() {
+        let mut system = nop_loop_system();
+        system.force_headless();
+
+        // Advance one full frame so master_clock, APU samples, and SPC700 state are non-zero.
+        system.execute_frames(1);
+        assert!(system.clock_info().master_clock > 300_000);
+        assert!(system.cpu.bus.apu.sample_buffer_size() > 0);
+        let pre_reset_spc_cycle = system.cpu.bus.apu.spc700.bus.spc_cycle();
+        assert!(pre_reset_spc_cycle > 1000);
+
+        // Dirty multiplication, APUIO, DSP FLG, and APU $F0 TEST registers.
+        system.cpu.bus.bus_write(AddressU24::new(0, 0x4202), 7);
+        system.cpu.bus.bus_write(AddressU24::new(0, 0x4203), 9);
+        assert_eq!(system.cpu.bus.peek_u8(AddressU24::new(0, 0x4216)), Some(63));
+        system.cpu.bus.bus_write(AddressU24::new(0, 0x2140), 0xCC);
+        system.cpu.bus.apu.spc700.bus.dsp.write_register(0x6C, 0x00);
+        system.cpu.bus.apu.spc700.bus.ram[0x00F0] = 0xFF;
+
+        // Mid-run reset must not underflow and must clear pending frame, multiplication, APU, and DSP.
+        system.reset();
+        let mut frame = Framebuffer::default();
+        assert!(!system.swap_video_frame(&mut frame));
+        assert_eq!(system.cpu.bus.peek_u8(AddressU24::new(0, 0x4216)), Some(0));
+        assert_eq!(system.cpu.bus.peek_u8(AddressU24::new(0, 0x4217)), Some(0));
+        assert_eq!(system.cpu.bus.apu.sample_buffer_size(), 0);
+        assert_eq!(system.cpu.bus.apu.spc700.bus.channel_in, [0; 4]);
+        assert_eq!(system.cpu.bus.apu.spc700.bus.channel_out, [0; 4]);
+        assert_eq!(system.cpu.bus.apu.spc700.bus.ram[0x00F0], 0x0A);
+        assert_eq!(system.debug().apu().dsp().flags().0, 0xE0);
+        assert!(system.cpu.bus.apu.spc700.bus.spc_cycle() < pre_reset_spc_cycle);
+
+        // Stepping another frame after reset must generate samples and advance the SPC700 again.
+        let post_reset_spc_cycle = system.cpu.bus.apu.spc700.bus.spc_cycle();
+        system.execute_frames(1);
+        assert!(system.cpu.bus.apu.sample_buffer_size() > 0);
+        assert!(system.cpu.bus.apu.spc700.bus.spc_cycle() > post_reset_spc_cycle);
+    }
+
+    #[test]
+    fn execute_scanlines_wraps_across_frame_boundary() {
+        let mut system = nop_loop_system();
+        system.force_headless();
+
+        assert!(matches!(
+            system.execute_scanlines(261),
+            ExecutionResult::Normal
+        ));
+        assert_eq!(system.clock_info().f, 0);
+        assert_eq!(system.clock_info().v, 261);
+
+        // Wrapping 261 -> 0 must not hang.
+        assert!(matches!(
+            system.execute_scanlines(1),
+            ExecutionResult::Normal
+        ));
+        assert_eq!(system.clock_info().f, 1);
+        assert_eq!(system.clock_info().v, 0);
+
+        // Multi-frame scanline step also wraps cleanly.
+        assert!(matches!(
+            system.execute_scanlines(265),
+            ExecutionResult::Normal
+        ));
+        assert_eq!(system.clock_info().f, 2);
+        assert_eq!(system.clock_info().v, 3);
     }
 }

@@ -1,6 +1,6 @@
 # Code Review Guide
 
-Check catalog for the `code-review` skill and `code-reviewer` subagent. This file holds only review checks. Architecture, commands, system variants, test taxonomy, and error-handling policy live in [AGENTS.md](../../../../AGENTS.md); per-directory facts live in the nearest subdirectory `AGENTS.md`, which is authoritative for that area.
+Check catalog for the `code-review` skill and `code-reviewer` subagent. This file holds only review checks. Architecture, commands, test taxonomy, and error-handling policy live in [AGENTS.md](../../../../AGENTS.md); per-directory facts live in the nearest subdirectory `AGENTS.md`, which is authoritative for that area.
 
 Map every **Reject if** / **Reject:** row to a blocker. Other misses are nits.
 
@@ -43,22 +43,11 @@ common ──► (no emulator layers)
 
 - `lib.rs` is the orchestration point; frontend uses `System`, `execute_frames`, `swap_video_frame`, `swap_audio_buffer`, `update_joypads`.
 - Do not widen `pub mod` visibility to avoid writing an accessor.
-- `main_bus`: `devices` is public; `dma`, `multiplication` stay private.
+- `main_bus`: `dma`, `hdma`, and `multiplication` stay private.
 
 ---
 
-## 2. System Variants
-
-The variant table is in [AGENTS.md](../../../../AGENTS.md#system-variants). Wrong variant choice is a common source of flaky or meaningless tests.
-
-**Reject:**
-- Trace tests using `System` instead of `SyncSystem`
-- `AsyncSystem` in functional tests or UI without explicit justification
-- Assuming batched `peek()` reflects flushed device state without a sync
-
-**Examples:** `sres_emulator/src/lib.rs` (type aliases), `sres_emulator/tests/rom_tests.rs` (`SyncSystem` for traces)
-
-### Frontend execution contract
+## 2. Frontend Execution Contract
 
 The UI drives emulation only through the public `System` API (call chain in [AGENTS.md](../../../../AGENTS.md#entry-point-call-chain)).
 
@@ -76,7 +65,6 @@ The UI drives emulation only through the public `System` API (call chain in [AGE
 | `BusDeviceU24` | Memory-mapped device: `read`, `write`, `peek`, `update_clock`, `reset` | PPU, APU |
 | `MainBus` | CPU extension: NMI/IRQ consume, `clock_info` | `MainBusImpl` |
 | `Spc700Bus` | APU extension: `spc_cycle`, `master_clock`, `update_master_clock` | `ApuBus` |
-| `ManagedBusDeviceU24` | Sync/batch/async wrapper with `inner()`, `sync()` | Device wrappers in `main_bus/devices.rs` |
 
 **Reject:** Hard-coding `MainBusImpl` inside CPU instruction bodies; using raw `Bus` cycle methods inside `BusDeviceU24` implementations.
 
@@ -103,19 +91,13 @@ The patterns themselves (master clock, lazy APU catch-up, scanline rendering, ze
 
 ### Master clock
 
-**Reject:** A component incrementing time on its own instead of receiving `ClockInfo`; frame swap anywhere other than vblank rise in `SystemImpl::step`.
+**Reject:** A component incrementing time on its own instead of receiving `ClockInfo`; frame swap anywhere other than vblank rise in `System::step`.
 
 ### Lazy APU catch-up
 
 Sync points are APUIO read/write (`catch_up_to_master_clock`), audio sample boundaries (`CYCLES_PER_SAMPLE`), and the end of `Apu::update_clock`.
 
 **Reject:** `spc700.step()` in `MainBusImpl::advance_master_clock`; APUIO access without prior catch-up.
-
-### Batched device sync
-
-`execute_until`, vblank rise, and debugger stepping call `ppu.sync()` / `apu.sync()`; `BatchedBusDeviceU24::read()` flushes before returning.
-
-**Reject:** Removing `sync()` calls for performance without benchmark + trace regression evidence.
 
 ### Zero-cost debug events
 
@@ -182,7 +164,7 @@ Use `AddressU24`, `AddressU16`, `AddressU15` — not bare `u32`/`u16`. All arith
 - Transient fields (debug collectors, opcode tables, headless flags) stay outside serializable structs (facade pattern: `Ppu` vs `PpuState`).
 - Use `bitcode`, not `serde`.
 
-**Reject:** Serializing batched write caches or debug-only `Arc<Mutex<...>>` types.
+**Reject:** Serializing transient caches or debug-only `Arc<Mutex<...>>` types.
 
 ### `unsafe` code
 
@@ -239,7 +221,6 @@ Binary assets are committed directly to git (no LFS).
 - Committing `.actual.png`/`.actual.wav` as goldens
 - Commercial ROM binaries in git (use snapshots + `.gitignore`)
 - Auto-created goldens committed without visual/audio verification
-- Trace tests on `BatchedSystem`
 
 ### Test ROM assembly
 
@@ -271,7 +252,7 @@ Do not commit `corpus/`, `artifacts/`, `coverage/`.
 ### Benchmarks
 
 - Registered in `Cargo.toml` as `[[bench]]` using nightly `#[bench]` (`test::Bencher`, `#![feature(test)]`, `extern crate test`)
-- Compare `SyncSystem` / `BatchedSystem` / `AsyncSystem` variants — do not use as regression tests
+- Do not use benchmarks as regression tests
 - ROM paths point at existing test ROMs, not duplicated binaries
 
 ---
@@ -319,7 +300,6 @@ Use this as a quick gate before approving:
 ### Architecture
 - [ ] No new cross-component dependencies
 - [ ] Integration logic in `main_bus/` or `apu/`, not components
-- [ ] Correct system variant for any new/changed tests
 - [ ] Public API changes are intentional and minimal
 
 ### Correctness
@@ -335,7 +315,7 @@ Use this as a quick gate before approving:
 - [ ] `cargo fmt --check` and `cargo clippy` pass
 
 ### Tests
-- [ ] Right test type and system variant
+- [ ] Right test type and harness
 - [ ] ROM + golden/trace assets paired with matching basenames
 - [ ] Goldens verified before commit (not blind auto-create)
 - [ ] Known divergences documented

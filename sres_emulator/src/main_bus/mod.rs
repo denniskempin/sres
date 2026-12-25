@@ -1,8 +1,6 @@
 //! `MainBusImpl`: 65816 system bus with LoRom/HiRom decode and MMIO routing.
 //! CPU entry: `cycle_read_u8` / `cycle_write_u8`. DMA and HDMA run inside `advance_master_clock`.
 //! `MainBusEvent` read/write records include `master_clock` at emit time.
-pub mod devices;
-
 mod dma;
 mod hdma;
 mod multiplication;
@@ -304,8 +302,11 @@ impl<PpuT: BusDeviceU24, ApuT: BusDeviceU24> Bus<AddressU24> for MainBusImpl<Ppu
 
     fn reset(&mut self) {
         self.clock = Clock::default();
+        self.clock_speed = 8;
         self.ppu.reset();
+        self.apu.reset();
         self.dma_controller.reset();
+        self.multiplication = MultiplicationUnit::new();
         self.advance_master_clock(186);
     }
 }

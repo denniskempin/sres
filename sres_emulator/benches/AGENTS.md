@@ -6,13 +6,13 @@ Nightly `#[bench]` (`test::Bencher`) benches for per-frame `System` cost and `Cl
 
 | File | Owns |
 |------|------|
-| `rom_benches.rs` | Per-frame `execute_frames(1)` on two test ROMs across `SyncSystem`, `BatchedSystem`, `AsyncSystem`, and `System::force_headless` |
+| `rom_benches.rs` | Per-frame `execute_frames(1)` on two test ROMs (`System` and `System::force_headless`) |
 | `timer_benches.rs` | `Clock::advance_master_clock` micro-bench; one iteration is one NTSC frame of 8-cycle steps |
 
 ## Behaviors & Gotchas
 
 1. ROM paths resolve from `CARGO_MANIFEST_DIR` (crate root). `Cartridge::with_sfc_file` unwrap panics if the `.sfc` is missing.
-2. `krom_adc` (CPU opcode ROM) benches `SyncSystem`, `BatchedSystem`, `AsyncSystem`, and headless. `krom_blend_hicolor_3840` (PPU blend/hicolor ROM) benches only `System` and headless.
+2. `krom_adc` (CPU opcode ROM) and `krom_blend_hicolor_3840` (PPU blend/hicolor ROM) each bench `System` and headless.
 3. Cartridge load sits outside `b.iter`; each sample times only `execute_frames(1)`.
 4. `timer_benches` runs `44671` steps of `8` cycles (`357368` = `262 * 1364`), one NTSC frame without the odd-frame short scanline.
 

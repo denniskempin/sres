@@ -14,7 +14,7 @@ SRES is a SNES emulator in Rust.
 
 - Build: `cargo build`
 - Run (headless): `DISPLAY=:1 cargo run`
-- Lint: `cargo clippy --workspace --lib --bins --tests --locked`
+- Lint: `cargo clippy --workspace --all-targets --locked`
 - Supply chain: `cargo deny check` and `cargo vet --locked`
 - Format: `cargo fmt --all -- --check`
 - Test: `cargo nextest run --workspace --locked` (or `cargo test`)
@@ -28,7 +28,7 @@ SRES is a SNES emulator in Rust.
 
 **`sres_egui`** — Native egui or WASM frontend. Playback uses the public `System` API (see Entry Point Call Chain). Cartridge load and debugger panels also import `components/`, `apu/`, `main_bus/`, `debugger`, and `common/`.
 
-**`sres_emulator` (`lib.rs`)** — System orchestration. `SystemImpl<PpuT, ApuT>` has three variants: `BatchedSystem` (default, batched PPU/APU), `SyncSystem` (cycle-accurate), `AsyncSystem` (threaded PPU and APU). Owns the CPU, `MainBusImpl`, `Apu`, debugger, and framebuffer.
+**`sres_emulator` (`lib.rs`)** — System orchestration. `System` owns `Cpu<MainBusImpl<Ppu, Apu>>`, `DebuggerRef`, and the pending framebuffer.
 
 **`main_bus/`** — 65816 memory map, LoRom/HiRom address decoding, 8-channel DMA and HDMA, hardware multiply/divide, and NMI/IRQ delegation to `Clock`. Connects CPU to all devices.
 
@@ -49,24 +49,12 @@ SRES is a SNES emulator in Rust.
 
 ### Key Design Patterns
 
-- **Lazy APU catch-up**: SPC700 is not stepped every master cycle. `Apu::update_clock` catch-up-steps to the current master clock (`SyncSystem`: every CPU bus cycle; `BatchedSystem`: on device read, vblank/`sync()`, cache overflow).
+- **Lazy APU catch-up**: SPC700 is not stepped every master cycle. `Apu::update_clock` catch-up-steps to the current master clock on every CPU bus cycle.
 - **Generic CPU bus**: `Cpu<BusT: MainBus>` and `Spc700<BusT: Spc700Bus>` — bus injected at compile time.
 - **8/16-bit dispatch**: CPU instructions generic over `T: UInt`; dispatch by M/X status flags at runtime.
 - **PPU scanline renderer**: Draws one scanline at a time; new frame available only on vblank rise.
 - **Zero-cost debug**: `DebugEventCollector` guarded by `DEBUG_EVENTS_ENABLED` atomic; `#[cold]` dispatch (`on_event` / `on_error` / `on_unimplemented`).
 - **Save states**: `PpuState` encoded with `bitcode`. APU and CPU are not snapshotted.
-
-## System Variants
-
-`System` (alias for `BatchedSystem`) is used everywhere except where noted:
-
-| Type | PPU/APU update | When to use |
-|---|---|---|
-| `BatchedSystem` | Buffered; flushed on device read, vblank/`sync()`, cache overflow | Default; UI, general tests |
-| `SyncSystem` | Cycle-accurate, every CPU step | Trace-comparison tests (`rom_tests`), cycle-timing bugs |
-| `AsyncSystem` | PPU and APU on background threads | Performance exploration / benchmarks only |
-
-`SyncSystem` is required when comparing against BSNES traces because batched updates introduce observable timing differences at register boundaries.
 
 ## Entry Point Call Chain
 
@@ -84,9 +72,9 @@ cpal callback (sres_egui/src/audio.rs)
 
 ## Testing Strategy
 
-| Test type | Location | System variant | Use for |
+| Test type | Location | Harness | Use for |
 |---|---|---|---|
-| Trace-comparison | `tests/rom_tests/` | `SyncSystem` | CPU instruction correctness vs BSNES |
+| Trace-comparison | `tests/rom_tests/` | `System` | CPU instruction correctness vs BSNES |
 | ROM-outcome | `tests/rom_tests/` | `System` | DMA, memory behavior; inspect memory at `stp` |
 | Golden-image | `tests/ppu_tests/` | `System` (ROM) / `Ppu` (snapshots + mid-frame writes) | PPU rendering correctness; diff against `.png` |
 | Golden-WAV | `tests/apu_tests/` | `System` | SPC700/S-DSP vs `.wav` (`play_noise` is RAM/DSP, not WAV) |
