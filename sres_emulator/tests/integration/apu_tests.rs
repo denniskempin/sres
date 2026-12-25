@@ -20,7 +20,7 @@ pub fn test_play_brr_sample() {
     );
 
     // Run until spc reaches infinite loop of the program.
-    system.debug_until(EventFilter::Spc700ProgramCounter(0x02e9..0x02ea));
+    system.debug_until(EventFilter::Spc700ProgramCounter(0x02e9..=0x02e9));
 
     assert_eq!(
         system.debug().apu().dsp().voice(0),
@@ -47,7 +47,7 @@ pub fn test_play_noise() {
     let mut system = System::with_cartridge(&Cartridge::with_sfc_file(&rom_path).unwrap());
 
     // Run until SPC jumps into the loaded program
-    system.debug_until(EventFilter::Spc700ProgramCounter(0x0200..0x0201));
+    system.debug_until(EventFilter::Spc700ProgramCounter(0x0200..=0x0200));
 
     // Verify the program has been loaded correctly at 0x0200 in SPC700 RAM.
     let spc_program = std::fs::read(spc_rom_path).unwrap();
@@ -55,7 +55,7 @@ pub fn test_play_noise() {
     assert_eq!(format_memory(&actual_program), format_memory(&spc_program));
 
     // Run until "Kick" info has been written into Voice 0
-    system.debug_until(EventFilter::Spc700ProgramCounter(0x02dd..0x02de));
+    system.debug_until(EventFilter::Spc700ProgramCounter(0x02dd..=0x02dd));
 
     assert_eq!(
         system.debug().apu().dsp().voice(0),

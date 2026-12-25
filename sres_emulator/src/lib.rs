@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn execute_until_breaks_and_debug_until_restores_state() {
         let mut system = nop_loop_system();
-        let target = EventFilter::CpuProgramCounter(0x008001..0x008002);
+        let target = EventFilter::CpuProgramCounter(0x008001..=0x008001);
 
         // Debugger starts disabled.
         assert!(!system.debugger().enabled());
@@ -539,7 +539,7 @@ mod tests {
         }
 
         // debug_until preserves pre-existing breakpoint and enabled state.
-        let other = EventFilter::CpuProgramCounter(0x008000..0x008001);
+        let other = EventFilter::CpuProgramCounter(0x008000..=0x008000);
         assert!(matches!(
             system.debug_until(other.clone()),
             ExecutionResult::Normal

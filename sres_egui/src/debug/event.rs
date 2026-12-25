@@ -32,7 +32,7 @@ fn event_filter_input_widget(
     ui.horizontal(|ui| {
         let response = ui.add(
             egui::TextEdit::singleline(&mut state.breakpoint_text)
-                .hint_text("e.g. pc 8000, r 2100:2140, irq nmi, LDA"),
+                .hint_text("e.g. pc 8000, r 2100:213F, irq nmi, instr LDA"),
         );
 
         let enter_pressed = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -85,53 +85,53 @@ fn event_filter_quick_add(ui: &mut Ui, event_filters: &mut Vec<EventFilter>) {
     style.override_text_style = Some(text_style.clone());
     ui.horizontal(|ui| {
         ui.label("CPU:     ");
-        log_point_button(ui, "Step", EventFilter::CpuProgramCounter(0..u32::MAX));
+        log_point_button(ui, "Step", EventFilter::CpuProgramCounter(0..=u32::MAX));
         log_point_button(ui, "Irq", EventFilter::Interrupt(None));
         log_point_button(ui, "Err", EventFilter::ExecutionError);
         log_point_button(ui, "Unimpl", EventFilter::Unimplemented);
         ui.label("Bus");
-        log_point_button(ui, "R", EventFilter::CpuMemoryRead(0..u32::MAX));
-        log_point_button(ui, "W", EventFilter::CpuMemoryWrite(0..u32::MAX));
+        log_point_button(ui, "R", EventFilter::CpuMemoryRead(0..=u32::MAX));
+        log_point_button(ui, "W", EventFilter::CpuMemoryWrite(0..=u32::MAX));
     });
 
     ui.horizontal(|ui| {
         ui.label("CPU MMIO:");
         ui.label("PPU");
-        log_point_button(ui, "R", EventFilter::CpuMemoryRead(0x2100..0x2140));
-        log_point_button(ui, "W", EventFilter::CpuMemoryWrite(0x2100..0x2140));
+        log_point_button(ui, "R", EventFilter::CpuMemoryRead(0x2100..=0x213F));
+        log_point_button(ui, "W", EventFilter::CpuMemoryWrite(0x2100..=0x213F));
         ui.label("APU");
-        log_point_button(ui, "R", EventFilter::CpuMemoryRead(0x2140..0x2144));
-        log_point_button(ui, "W", EventFilter::CpuMemoryWrite(0x2140..0x2144));
+        log_point_button(ui, "R", EventFilter::CpuMemoryRead(0x2140..=0x2143));
+        log_point_button(ui, "W", EventFilter::CpuMemoryWrite(0x2140..=0x2143));
         ui.label("WRAM");
-        log_point_button(ui, "R", EventFilter::CpuMemoryRead(0x2180..0x2184));
-        log_point_button(ui, "W", EventFilter::CpuMemoryWrite(0x2180..0x2184));
+        log_point_button(ui, "R", EventFilter::CpuMemoryRead(0x2180..=0x2183));
+        log_point_button(ui, "W", EventFilter::CpuMemoryWrite(0x2180..=0x2183));
         ui.label("Other");
-        log_point_button(ui, "R", EventFilter::CpuMemoryRead(0x4016..0x4400));
-        log_point_button(ui, "W", EventFilter::CpuMemoryWrite(0x4016..0x4400));
+        log_point_button(ui, "R", EventFilter::CpuMemoryRead(0x4016..=0x43FF));
+        log_point_button(ui, "W", EventFilter::CpuMemoryWrite(0x4016..=0x43FF));
     });
 
     ui.horizontal(|ui| {
         ui.label("SPC:     ");
-        log_point_button(ui, "Step", EventFilter::Spc700ProgramCounter(0..u16::MAX));
+        log_point_button(ui, "Step", EventFilter::Spc700ProgramCounter(0..=u16::MAX));
         ui.label("Bus");
-        log_point_button(ui, "R", EventFilter::Spc700MemoryRead(0..u16::MAX));
-        log_point_button(ui, "W", EventFilter::Spc700MemoryWrite(0..u16::MAX));
+        log_point_button(ui, "R", EventFilter::Spc700MemoryRead(0..=u16::MAX));
+        log_point_button(ui, "W", EventFilter::Spc700MemoryWrite(0..=u16::MAX));
     });
 
     ui.horizontal(|ui| {
         ui.label("SPC MMIO:");
         ui.label("Ctrl");
-        log_point_button(ui, "R", EventFilter::Spc700MemoryRead(0x00f1..0x00f2));
-        log_point_button(ui, "W", EventFilter::Spc700MemoryWrite(0x00f1..0x00f2));
+        log_point_button(ui, "R", EventFilter::Spc700MemoryRead(0x00F1..=0x00F1));
+        log_point_button(ui, "W", EventFilter::Spc700MemoryWrite(0x00F1..=0x00F1));
         ui.label("CPU");
-        log_point_button(ui, "R", EventFilter::Spc700MemoryRead(0x00f4..0x00f8));
-        log_point_button(ui, "W", EventFilter::Spc700MemoryWrite(0x00f4..0x00f8));
+        log_point_button(ui, "R", EventFilter::Spc700MemoryRead(0x00F4..=0x00F7));
+        log_point_button(ui, "W", EventFilter::Spc700MemoryWrite(0x00F4..=0x00F7));
         ui.label("DSP");
-        log_point_button(ui, "R", EventFilter::Spc700MemoryRead(0x00f2..0x00f4));
-        log_point_button(ui, "W", EventFilter::Spc700MemoryWrite(0x00f2..0x00f4));
+        log_point_button(ui, "R", EventFilter::Spc700MemoryRead(0x00F2..=0x00F3));
+        log_point_button(ui, "W", EventFilter::Spc700MemoryWrite(0x00F2..=0x00F3));
         ui.label("Timer");
-        log_point_button(ui, "R", EventFilter::Spc700MemoryRead(0x00fa..0x0100));
-        log_point_button(ui, "W", EventFilter::Spc700MemoryWrite(0x00fa..0x0100));
+        log_point_button(ui, "R", EventFilter::Spc700MemoryRead(0x00FA..=0x00FF));
+        log_point_button(ui, "W", EventFilter::Spc700MemoryWrite(0x00FA..=0x00FF));
     });
 }
 
@@ -149,32 +149,37 @@ fn event_filter_help_window(ui: &mut Ui, show: &mut bool) {
             ui.separator();
 
             ui.label("Event Types:");
-            ui.label("  pc <address/range>  - CPU program counter");
-            ui.label("  r <address/range>   - CPU memory read");
-            ui.label("  w <address/range>   - CPU memory write");
-            ui.label("  <instruction>       - CPU instruction (e.g. LDA, JMP)");
-            ui.label("  irq [type]          - Interrupt (optional type: nmi, etc.)");
-            ui.label("  s-pc <address/range> - SPC700 program counter");
+            ui.label("  step                 - CPU instruction step");
+            ui.label("  pc [address/range]   - CPU program counter");
+            ui.label("  r [address/range]    - CPU memory read");
+            ui.label("  w [address/range]    - CPU memory write");
+            ui.label("  instr <mnemonic>     - CPU instruction (e.g. instr LDA, instr JMP)");
+            ui.label("  irq [type]           - Interrupt (optional type: nmi, irq, brk, cop)");
+            ui.label("  error                - Execution error");
+            ui.label("  s-step               - SPC700 instruction step");
+            ui.label("  spc-pc [addr/range]  - SPC700 program counter (alias: s-pc)");
+            ui.label("  spc-r [addr/range]   - SPC700 memory read (alias: s-r)");
+            ui.label("  spc-w [addr/range]   - SPC700 memory write (alias: s-w)");
             ui.label(
-                "  unimplemented       - unimplemented hardware (pane checkbox and Unimpl quick-add)",
+                "  unimplemented        - unimplemented hardware (pane checkbox and Unimpl quick-add)",
             );
             ui.separator();
 
             ui.label("Address formats:");
             ui.label("  Addresses are in hexadecimal (no 0x prefix needed)");
             ui.label("  Single address: 8000");
-            ui.label("  Range: 8000:9000 (inclusive start, exclusive end)");
-            ui.label("  Open range: 8000: or :9000");
+            ui.label("  Range: 8000:8FFF (inclusive on both ends)");
+            ui.label("  Open range: 8000: or :8FFF");
             ui.separator();
 
             ui.label("Examples:");
-            ui.label("  pc 8000             - Trigger when PC reaches $8000");
-            ui.label("  pc 8000:9000        - Trigger when PC is in range $8000-$8FFF");
-            ui.label("  r 2100:2140        - Trigger on reads to PPU registers");
-            ui.label("  w 2100              - Trigger on writes to INIDISP register");
-            ui.label("  LDA                 - Trigger on any LDA instruction");
-            ui.label("  irq nmi             - Trigger on NMI interrupt");
-            ui.label("  s-pc 200:300       - Trigger when SPC700 PC is in range $200-$2FF");
+            ui.label("  pc 8000              - Trigger when PC reaches $8000");
+            ui.label("  pc 8000:8FFF         - Trigger when PC is in range $8000-$8FFF");
+            ui.label("  r 2100:213F          - Trigger on reads to PPU registers");
+            ui.label("  w 2100               - Trigger on writes to INIDISP register");
+            ui.label("  instr LDA            - Trigger on any LDA instruction");
+            ui.label("  irq nmi              - Trigger on NMI interrupt");
+            ui.label("  spc-pc 200:2FF       - Trigger when SPC700 PC is in range $200-$2FF");
         });
 }
 
@@ -201,8 +206,8 @@ mod tests {
     fn event_filter_widget_renders_filters_and_error_state_headless() {
         let ctx = egui::Context::default();
         let mut filters = vec![
-            EventFilter::CpuProgramCounter(0x8000..0x8001),
-            EventFilter::CpuMemoryWrite(0x2100..0x2140),
+            EventFilter::CpuProgramCounter(0x8000..=0x8000),
+            EventFilter::CpuMemoryWrite(0x2100..=0x213F),
             EventFilter::Unimplemented,
         ];
         let mut state = EventFilterInputState {

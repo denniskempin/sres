@@ -1,10 +1,8 @@
 //! Frontend helpers: `RingBuffer`, `EguiImageImpl` (`Image` → egui `ColorImage`), and `Instant`.
-//! `Instant` is `std::time::Instant` natively and `Date.now()` milliseconds on WASM.
+//! `Instant` is `std::time::Instant` natively and `performance.now()` microseconds on WASM.
 
 use std::collections::vec_deque::Iter;
 use std::collections::VecDeque;
-#[cfg(target_arch = "wasm32")]
-use std::convert::TryInto;
 use std::ops::Add;
 use std::ops::AddAssign;
 use std::ops::Sub;
@@ -102,34 +100,54 @@ impl Instant {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 extern "C" {
-    #[wasm_bindgen(js_namespace = Date, js_name = now)]
-    fn date_now() -> f64;
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    fn performance_now() -> f64;
 }
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct MicrosInstant(u64);
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl MicrosInstant {
+    fn from_millis_f64(millis: f64) -> Self {
+        Self((millis.max(0.0) * 1000.0) as u64)
+    }
+
+    fn duration_since(&self, earlier: Self) -> Duration {
+        Duration::from_micros(self.0.saturating_sub(earlier.0))
+    }
+
+    fn checked_add(&self, duration: Duration) -> Option<Self> {
+        let micros: u64 = duration.as_micros().try_into().ok()?;
+        self.0.checked_add(micros).map(Self)
+    }
+
+    fn checked_sub(&self, duration: Duration) -> Option<Self> {
+        let micros: u64 = duration.as_micros().try_into().ok()?;
+        self.0.checked_sub(micros).map(Self)
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Instant(u64);
+pub struct Instant(MicrosInstant);
 #[cfg(target_arch = "wasm32")]
 impl Instant {
     pub fn now() -> Self {
-        Self(date_now() as u64)
+        Self(MicrosInstant::from_millis_f64(performance_now()))
     }
     pub fn duration_since(&self, earlier: Instant) -> Duration {
-        Duration::from_millis(self.0 - earlier.0)
+        self.0.duration_since(earlier.0)
     }
     pub fn elapsed(&self) -> Duration {
         Self::now().duration_since(*self)
     }
     pub fn checked_add(&self, duration: Duration) -> Option<Self> {
-        match duration.as_millis().try_into() {
-            Ok(duration) => self.0.checked_add(duration).map(|i| Self(i)),
-            Err(_) => None,
-        }
+        self.0.checked_add(duration).map(Self)
     }
     pub fn checked_sub(&self, duration: Duration) -> Option<Self> {
-        match duration.as_millis().try_into() {
-            Ok(duration) => self.0.checked_sub(duration).map(|i| Self(i)),
-            Err(_) => None,
-        }
+        self.0.checked_sub(duration).map(Self)
     }
 }
 
@@ -159,5 +177,37 @@ impl AddAssign<Duration> for Instant {
 impl SubAssign<Duration> for Instant {
     fn sub_assign(&mut self, other: Duration) {
         *self = *self - other;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wasm_instant_duration_since_saturates_on_backward_step() {
+        let earlier = MicrosInstant::from_millis_f64(100.5);
+        let later = MicrosInstant::from_millis_f64(102.25);
+        assert_eq!(later.duration_since(earlier), Duration::from_micros(1750));
+        assert_eq!(earlier.duration_since(later), Duration::ZERO);
+    }
+
+    #[test]
+    fn wasm_instant_clamps_negative_millis_and_checks_arithmetic() {
+        assert_eq!(MicrosInstant::from_millis_f64(-5.0), MicrosInstant(0));
+        let t = MicrosInstant(1_000);
+        assert_eq!(
+            t.checked_add(Duration::from_micros(500)),
+            Some(MicrosInstant(1_500))
+        );
+        assert_eq!(
+            t.checked_sub(Duration::from_micros(500)),
+            Some(MicrosInstant(500))
+        );
+        assert_eq!(t.checked_sub(Duration::from_micros(1_001)), None);
+        assert_eq!(
+            MicrosInstant(u64::MAX).checked_add(Duration::from_micros(1)),
+            None
+        );
     }
 }

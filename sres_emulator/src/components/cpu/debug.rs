@@ -98,64 +98,56 @@ impl CpuState {
         // instead of much slower regex or nom parsing.
         //
         // Example with indices of the start of each item:
-        //n
+        //
         // 00e811  BPL $E80E                      A:9901 X:0100 Y:0000 S:1FF3 D:0000 DB:00 P:nVMxdIZC V:123 H:1234 F:1
         // 0       8   12                           41     48     55     62     69      77   82         93    99     105
-        if &s[39..=40] != "A:" {
+        let slice = |range: std::ops::Range<usize>, field: &str| -> Result<&str> {
+            s.get(range).ok_or_else(|| {
+                anyhow::anyhow!("Invalid Mesen trace format - missing or invalid {field} field")
+            })
+        };
+
+        if slice(39..41, "A:")? != "A:" {
             bail!("Invalid Mesen trace format - missing A: field");
         }
-        if &s[80..=81] != "P:" {
+        if slice(80..82, "P:")? != "P:" {
             bail!("Invalid Mesen trace format - missing P: field");
         }
-        if &s[91..=92] != "V:" {
+        if slice(91..93, "V:")? != "V:" {
             bail!("Invalid Mesen trace format - missing V: field");
         }
-        if &s[97..=98] != "H:" {
+        if slice(97..99, "H:")? != "H:" {
             bail!("Invalid Mesen trace format - missing H: field");
         }
-        if &s[104..=105] != "F:" {
-            print!("{}", &s[104..=105]);
+        if slice(104..106, "F:")? != "F:" {
             bail!("Invalid Mesen trace format - missing F: field");
         }
 
         let (operation, operand_str, effective_addr) =
-            Self::parse_disassembly(s[8..39].trim(), resolve_symbol)?;
+            Self::parse_disassembly(slice(8..39, "disassembly")?.trim(), resolve_symbol)?;
+        let f_str = s
+            .get(106..)
+            .ok_or_else(|| anyhow::anyhow!("Invalid Mesen trace format - missing f field"))?;
         Ok(CpuState {
             instruction: InstructionMeta {
-                address: u32::from_str_radix(&s[0..6], 16)
+                address: u32::from_str_radix(slice(0..6, "pc")?, 16)
                     .with_context(|| "pc")?
                     .into(),
                 operation,
                 operand_str,
                 effective_addr,
             },
-            a: u16::from_str_radix(&s[41..45], 16).with_context(|| "a")?,
-            x: u16::from_str_radix(&s[48..52], 16).with_context(|| "x")?,
-            y: u16::from_str_radix(&s[55..59], 16).with_context(|| "y")?,
-            s: u16::from_str_radix(&s[62..66], 16).with_context(|| "s")?,
-            d: u16::from_str_radix(&s[69..73], 16).with_context(|| "d")?,
-            db: u8::from_str_radix(&s[77..79], 16).with_context(|| "db")?,
-            status: {
-                let status_str = &s[82..90];
-                if status_str.len() != 8 {
-                    bail!("StatusFlags string must be 8 characters long");
-                }
-                let mut chars = status_str.chars();
-                StatusFlags {
-                    negative: chars.next().unwrap().is_uppercase(),
-                    overflow: chars.next().unwrap().is_uppercase(),
-                    accumulator_register_size: chars.next().unwrap().is_uppercase(),
-                    index_register_size_or_break: chars.next().unwrap().is_uppercase(),
-                    decimal: chars.next().unwrap().is_uppercase(),
-                    irq_disable: chars.next().unwrap().is_uppercase(),
-                    zero: chars.next().unwrap().is_uppercase(),
-                    carry: chars.next().unwrap().is_uppercase(),
-                }
-            },
+            a: u16::from_str_radix(slice(41..45, "a")?, 16).with_context(|| "a")?,
+            x: u16::from_str_radix(slice(48..52, "x")?, 16).with_context(|| "x")?,
+            y: u16::from_str_radix(slice(55..59, "y")?, 16).with_context(|| "y")?,
+            s: u16::from_str_radix(slice(62..66, "s")?, 16).with_context(|| "s")?,
+            d: u16::from_str_radix(slice(69..73, "d")?, 16).with_context(|| "d")?,
+            db: u8::from_str_radix(slice(77..79, "db")?, 16).with_context(|| "db")?,
+            status: StatusFlags::from_str(slice(82..90, "P")?)?,
             clock: ClockInfo::from_mesen_vhf(
-                u64::from_str(s[93..96].trim()).with_context(|| "v")?,
-                u64::from_str(s[99..103].trim()).with_context(|| "h")?,
-                u64::from_str(s[106..].trim()).with_context(|| "f")?,
+                u64::from_str(slice(93..96, "v")?.trim()).with_context(|| "v")?,
+                u64::from_str(slice(99..103, "h")?.trim()).with_context(|| "h")?,
+                u64::from_str(f_str.trim()).with_context(|| "f")?,
             ),
         })
     }
@@ -258,19 +250,22 @@ impl FromStr for StatusFlags {
     type Err = anyhow::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if s.len() != 8 {
-            bail!("StatusFlags string must be 8 characters long");
+        if !s.is_ascii() {
+            bail!("StatusFlags string must be 8 ASCII characters long");
         }
-        let mut chars = s.chars();
+        let bytes: [u8; 8] = s
+            .as_bytes()
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("StatusFlags string must be 8 ASCII characters long"))?;
         Ok(StatusFlags {
-            negative: chars.next().unwrap().is_ascii_uppercase(),
-            overflow: chars.next().unwrap().is_ascii_uppercase(),
-            accumulator_register_size: chars.next().unwrap().is_ascii_uppercase(),
-            index_register_size_or_break: chars.next().unwrap().is_ascii_uppercase(),
-            decimal: chars.next().unwrap().is_ascii_uppercase(),
-            irq_disable: chars.next().unwrap().is_ascii_uppercase(),
-            zero: chars.next().unwrap().is_ascii_uppercase(),
-            carry: chars.next().unwrap().is_ascii_uppercase(),
+            negative: bytes[0].is_ascii_uppercase(),
+            overflow: bytes[1].is_ascii_uppercase(),
+            accumulator_register_size: bytes[2].is_ascii_uppercase(),
+            index_register_size_or_break: bytes[3].is_ascii_uppercase(),
+            decimal: bytes[4].is_ascii_uppercase(),
+            irq_disable: bytes[5].is_ascii_uppercase(),
+            zero: bytes[6].is_ascii_uppercase(),
+            carry: bytes[7].is_ascii_uppercase(),
         })
     }
 }
@@ -339,5 +334,27 @@ mod tests {
             let formatted = CpuState::format_disassembly(&operation, &operand_str, &io);
             assert_eq!(formatted, case);
         }
+    }
+
+    #[test]
+    pub fn test_parse_mesen_trace_malformed_returns_err() {
+        assert!(CpuState::parse_mesen_trace("", |_| None).is_err());
+        assert!(CpuState::parse_mesen_trace("short", |_| None).is_err());
+        // Multi-byte UTF-8 landing across fixed byte boundaries must not panic.
+        let utf8_line = "é".repeat(60);
+        assert!(CpuState::parse_mesen_trace(&utf8_line, |_| None).is_err());
+        // Valid prefix with non-ASCII in P: field (8 bytes = 4 two-byte chars).
+        let bad_p = EXAMPLE_MESEN_TRACE.replace("nVMxdIZC", "éééé");
+        assert!(CpuState::parse_mesen_trace(&bad_p, |_| None).is_err());
+    }
+
+    #[test]
+    pub fn test_status_flags_from_str_malformed_returns_err() {
+        assert!(StatusFlags::from_str("").is_err());
+        assert!(StatusFlags::from_str("short").is_err());
+        assert!(StatusFlags::from_str("nVMxdIZCextra").is_err());
+        // 8 UTF-8 bytes but only 4 chars — previously panicked on chars.next().unwrap().
+        assert!(StatusFlags::from_str("éééé").is_err());
+        assert!(StatusFlags::from_str("nVMxdIZC").is_ok());
     }
 }

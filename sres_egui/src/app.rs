@@ -3,7 +3,6 @@
 //! File drops load `.sfc` from `ui()` (native path/bytes, WASM `bytes_async`).
 //! Debugger-off run uses `execute_for_audio_samples` when audio is playing, else `execute_for_duration`.
 
-use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::time::Duration;
 
@@ -26,6 +25,7 @@ use sres_emulator::Framebuffer;
 use sres_emulator::StandardController;
 use sres_emulator::System;
 
+use self::input_recorder::InputRecorder;
 use crate::audio::AudioOutput;
 use crate::debug::DebugUi;
 use crate::home;
@@ -41,10 +41,7 @@ pub struct EmulatorApp {
     past_frame_times: RingBuffer<Duration, 60>,
     audio_output: AudioOutput,
     video_frame_buffer: Framebuffer,
-
-    input_recording_active: bool,
-    input_recording_last: u16,
-    input_recording: HashMap<u64, u16>,
+    input_recorder: InputRecorder,
     #[cfg(target_arch = "wasm32")]
     pending_dropped_rom: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
 }
@@ -66,9 +63,7 @@ impl EmulatorApp {
             past_frame_times: RingBuffer::default(),
             audio_output: AudioOutput::new(),
             video_frame_buffer: Framebuffer::default(),
-            input_recording: HashMap::new(),
-            input_recording_last: 0,
-            input_recording_active: false,
+            input_recorder: InputRecorder::default(),
             #[cfg(target_arch = "wasm32")]
             pending_dropped_rom: std::sync::Arc::new(std::sync::Mutex::new(None)),
         };
@@ -160,12 +155,10 @@ impl EmulatorApp {
             select: input.key_down(Key::Backspace),
             ..Default::default()
         };
-        if self.input_recording_active && joy1.to_u16() != self.input_recording_last {
-            self.input_recording_last = joy1.to_u16();
-            self.input_recording
-                .insert(self.emulator.clock_info().f, joy1.to_u16());
-        }
-        self.emulator.update_joypads(joy1.to_u16(), 0)
+        let joy1_bits = joy1.to_u16();
+        self.input_recorder
+            .record(self.emulator.clock_info().f, joy1_bits);
+        self.emulator.update_joypads(joy1_bits, 0)
     }
 
     fn menu_bar(&mut self, ui: &mut Ui) {
@@ -192,17 +185,7 @@ impl EmulatorApp {
                         self.emulator.debugger().enable()
                     }
                 }
-                if self.input_recording_active {
-                    if ui.button("Save Recording").clicked() {
-                        self.input_recording_active = false;
-                        let mut file = std::fs::File::create("input_recording.json").unwrap();
-                        serde_json::to_writer(&mut file, &self.input_recording).unwrap();
-                        self.input_recording.clear();
-                    }
-                } else if ui.button("Record Input").clicked() {
-                    self.input_recording_active = true;
-                    self.input_recording.clear();
-                }
+                self.input_recorder.ui(ui);
             });
         });
     }
@@ -291,5 +274,91 @@ impl eframe::App for EmulatorApp {
         } else {
             self.emulator_ui(ui);
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod input_recorder {
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    use egui::Ui;
+
+    #[derive(Default)]
+    pub struct InputRecorder {
+        active: bool,
+        last: u16,
+        recording: HashMap<u64, u16>,
+    }
+
+    impl InputRecorder {
+        pub fn record(&mut self, frame: u64, joy1: u16) {
+            if self.active && joy1 != self.last {
+                self.last = joy1;
+                self.recording.insert(frame, joy1);
+            }
+        }
+
+        pub fn ui(&mut self, ui: &mut Ui) {
+            if self.active {
+                if ui.button("Save Recording").clicked() {
+                    self.active = false;
+                    if let Err(err) =
+                        save_input_recording(Path::new("input_recording.json"), &self.recording)
+                    {
+                        log::error!("Failed to save input recording: {err}");
+                    }
+                    self.recording.clear();
+                }
+            } else if ui.button("Record Input").clicked() {
+                self.active = true;
+                self.recording.clear();
+            }
+        }
+    }
+
+    fn save_input_recording(path: &Path, recording: &HashMap<u64, u16>) -> anyhow::Result<()> {
+        let mut file = std::fs::File::create(path)?;
+        serde_json::to_writer(&mut file, recording)?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn save_input_recording_returns_err_on_invalid_path() {
+            let recording = HashMap::from([(1_u64, 0x1234_u16)]);
+            let bad_path = Path::new("/nonexistent_sres_dir_for_test/input_recording.json");
+            assert!(save_input_recording(bad_path, &recording).is_err());
+        }
+
+        #[test]
+        fn save_input_recording_writes_valid_json() {
+            let recording = HashMap::from([(42_u64, 0x8000_u16)]);
+            let path = std::env::temp_dir().join(format!(
+                "sres_input_recording_test_{}.json",
+                std::process::id()
+            ));
+            save_input_recording(&path, &recording).unwrap();
+            let content = std::fs::read_to_string(&path).unwrap();
+            let parsed: HashMap<u64, u16> = serde_json::from_str(&content).unwrap();
+            assert_eq!(parsed, recording);
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod input_recorder {
+    use egui::Ui;
+
+    #[derive(Default)]
+    pub struct InputRecorder;
+
+    impl InputRecorder {
+        pub fn record(&mut self, _frame: u64, _joy1: u16) {}
+        pub fn ui(&mut self, _ui: &mut Ui) {}
     }
 }

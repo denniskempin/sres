@@ -296,7 +296,7 @@ fn enable_ppu_write_log(system: &mut System) {
     let mut debugger = system.debugger();
     debugger.enable();
     debugger.clear_log_points();
-    debugger.add_log_point(EventFilter::CpuMemoryWrite(0x2100..0x2140));
+    debugger.add_log_point(EventFilter::CpuMemoryWrite(0x2100..=0x213F));
 }
 
 fn disable_ppu_write_log(system: &mut System) {

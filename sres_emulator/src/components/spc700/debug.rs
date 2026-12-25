@@ -63,12 +63,20 @@ impl Spc700State {
         //
         // FFC5  MOV (X),A [$00EF] = $71          A:00 X:EF Y:00 S:EF P:nvpbhiZc C:0
         // 0     6   10                           39   44   49   54   59         70
-        if &s[39..=40] != "A:" {
+        let slice = |range: std::ops::Range<usize>, field: &str| -> Result<&str> {
+            s.get(range).ok_or_else(|| {
+                anyhow::anyhow!("Invalid trace format - missing or invalid {field} field")
+            })
+        };
+
+        if slice(39..41, "A:")? != "A:" {
             bail!("Invalid trace format.")
         }
 
-        let disassembly: Vec<&str> = s[6..39].split_whitespace().collect();
-        let operation = disassembly[0];
+        let disassembly: Vec<&str> = slice(6..39, "disassembly")?.split_whitespace().collect();
+        let Some(&operation) = disassembly.first() else {
+            bail!("Invalid trace format - missing disassembly")
+        };
         let operand_str = if disassembly.len() > 1 {
             Some(disassembly[1].to_string())
         } else {
@@ -85,19 +93,31 @@ impl Spc700State {
             None
         };
 
+        let status = slice(61..69, "status")?;
+        if !status.is_ascii() {
+            bail!("Invalid trace format - non-ASCII status field");
+        }
+        let spc_cycle_str = s
+            .get(72..)
+            .ok_or_else(|| anyhow::anyhow!("Invalid trace format - missing cycle field"))?;
+
         Ok(Self {
             instruction: InstructionMeta {
-                address: AddressU16(u16::from_str_radix(&s[0..4], 16).with_context(|| "pc")?),
+                address: AddressU16(
+                    u16::from_str_radix(slice(0..4, "pc")?, 16).with_context(|| "pc")?,
+                ),
                 operation: operation.to_string(),
                 operand_str,
                 effective_addr,
             },
-            a: u8::from_str_radix(&s[41..43], 16).with_context(|| "a")?,
-            x: u8::from_str_radix(&s[46..48], 16).with_context(|| "x")?,
-            y: u8::from_str_radix(&s[51..53], 16).with_context(|| "y")?,
-            sp: AddressU16(0x0100 + u16::from_str_radix(&s[56..58], 16).with_context(|| "s")?),
-            status: s[61..69].to_string(),
-            spc_cycle: u64::from_str(s[72..].trim()).with_context(|| "v")?,
+            a: u8::from_str_radix(slice(41..43, "a")?, 16).with_context(|| "a")?,
+            x: u8::from_str_radix(slice(46..48, "x")?, 16).with_context(|| "x")?,
+            y: u8::from_str_radix(slice(51..53, "y")?, 16).with_context(|| "y")?,
+            sp: AddressU16(
+                0x0100 + u16::from_str_radix(slice(56..58, "s")?, 16).with_context(|| "s")?,
+            ),
+            status: status.to_string(),
+            spc_cycle: u64::from_str(spc_cycle_str.trim()).with_context(|| "c")?,
             master_cycle: 0,
         })
     }
@@ -174,5 +194,21 @@ mod test {
     #[test]
     pub fn test_spc700_to_str() {
         assert_eq!(format!("{}", example_spc700_trace()), EXAMPLE_SPC700_TRACE);
+    }
+
+    #[test]
+    pub fn test_parse_mesen_trace_malformed_returns_err() {
+        assert!(Spc700State::parse_mesen_trace("").is_err());
+        assert!(Spc700State::parse_mesen_trace("short").is_err());
+        // Whitespace-only disassembly column must return Err instead of panicking on disassembly[0].
+        let empty_disasm =
+            "FFC5                                   A:00 X:EF Y:00 S:EF P:nvpbhiZc C:54";
+        assert!(Spc700State::parse_mesen_trace(empty_disasm).is_err());
+        // Multi-byte UTF-8 landing across fixed byte boundaries must not panic.
+        let utf8_line = "é".repeat(50);
+        assert!(Spc700State::parse_mesen_trace(&utf8_line).is_err());
+        // Non-ASCII 8-byte status field must return Err.
+        let bad_status = EXAMPLE_MESEN_TRACE.replace("nvpbhiZc", "éééé");
+        assert!(Spc700State::parse_mesen_trace(&bad_status).is_err());
     }
 }

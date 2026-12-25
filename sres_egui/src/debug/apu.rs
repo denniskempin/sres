@@ -86,8 +86,8 @@ fn voice_detail_widget(ui: &mut Ui, voice_id: usize, dsp: &SDspDebug, ram: &[u8]
             // Volume bars
             ui.horizontal(|ui| {
                 ui.label("Vol:");
-                let vol_l_norm = (vol_l.abs() as f32) / 127.0;
-                let vol_r_norm = (vol_r.abs() as f32) / 127.0;
+                let vol_l_norm = normalize_volume(vol_l);
+                let vol_r_norm = normalize_volume(vol_r);
                 volume_bar_widget(ui, vol_l_norm, vol_l < 0);
                 volume_bar_widget(ui, vol_r_norm, vol_r < 0);
             });
@@ -310,6 +310,10 @@ fn waveform_widget(ui: &mut Ui, buffer: &AudioRingBuffer<OUTX_BUFFER_SIZE>) {
     );
 }
 
+fn normalize_volume(vol: i8) -> f32 {
+    (vol.unsigned_abs() as f32) / 128.0
+}
+
 fn pitch_to_frequency(pitch: u16) -> f32 {
     // SNES pitch calculation: frequency = (pitch / 4096) * 32000 Hz
     (pitch as f32 / 4096.0) * 32000.0
@@ -321,6 +325,14 @@ mod tests {
     use sres_emulator::debugger::OUTX_BUFFER_SIZE;
 
     use super::*;
+
+    #[test]
+    fn normalize_volume_handles_i8_min_and_bounds() {
+        assert_eq!(normalize_volume(i8::MIN), 1.0);
+        assert_eq!(normalize_volume(-64), 0.5);
+        assert_eq!(normalize_volume(0), 0.0);
+        assert_eq!(normalize_volume(i8::MAX), 127.0 / 128.0);
+    }
 
     /// All APU visualization widgets in one combined snapshot.
     #[test]

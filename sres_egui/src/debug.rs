@@ -297,7 +297,7 @@ mod tests {
 
         // Breakpoint during Run pauses and records break_reason.
         let mut loop_sys = test_system(&[0xEA, 0x80, 0xFD]); // NOP; BRA -3
-        let bp = EventFilter::CpuProgramCounter(0x008001..0x008002);
+        let bp = EventFilter::CpuProgramCounter(0x008001..=0x008001);
         loop_sys.debugger().enable();
         loop_sys.debugger().add_break_point(bp.clone());
         debug_ui.command = DebugCommand::Run;

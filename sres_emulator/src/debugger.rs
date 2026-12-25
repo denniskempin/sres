@@ -1,11 +1,12 @@
 //! `Debugger` breakpoints, log points, unimplemented hit counts, and a 16384-event `DebugEvent` ring.
 //! Maintains a per-instance `Arc<AtomicU32>` event-interest bitmask synced whenever enabled state or filters change.
-//! `CpuMemoryWrite`/`Read` ranges with `end <= 0x10000` also match the offset on banks `$00–$3F` and `$80–$BF`.
+//! `CpuMemoryWrite`/`Read` ranges with `*end <= 0xFFFF` also match the offset on banks `$00–$3F` and `$80–$BF`.
 
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::fmt::UpperHex;
 use std::ops::Range;
+use std::ops::RangeInclusive;
 use std::str::FromStr;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
@@ -69,27 +70,27 @@ pub enum DebugEvent {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum EventFilter {
-    CpuProgramCounter(Range<u32>),
+    CpuProgramCounter(RangeInclusive<u32>),
     CpuInstruction(String),
-    CpuMemoryRead(Range<u32>),
+    CpuMemoryRead(RangeInclusive<u32>),
     CpuStep,
-    CpuMemoryWrite(Range<u32>),
+    CpuMemoryWrite(RangeInclusive<u32>),
     ExecutionError,
     Interrupt(Option<NativeVectorTable>),
     Spc700Step,
-    Spc700ProgramCounter(Range<u16>),
-    Spc700MemoryRead(Range<u16>),
-    Spc700MemoryWrite(Range<u16>),
+    Spc700ProgramCounter(RangeInclusive<u16>),
+    Spc700MemoryRead(RangeInclusive<u16>),
+    Spc700MemoryWrite(RangeInclusive<u16>),
     Unimplemented,
 }
 
 /// 24-bit match, plus 16-bit register ranges on SNES MMIO mirror banks.
-/// `$7E2100` (WRAM) does not match `0x2100..0x2140`.
-fn cpu_memory_in_range(addr: AddressU24, range: &Range<u32>) -> bool {
+/// `$7E2100` (WRAM) does not match `0x2100..=0x213F`.
+fn cpu_memory_in_range(addr: AddressU24, range: &RangeInclusive<u32>) -> bool {
     if range.contains(&u32::from(addr)) {
         return true;
     }
-    range.end <= 0x10000
+    *range.end() <= 0xFFFF
         && matches!(addr.bank, 0x00..=0x3F | 0x80..=0xBF)
         && range.contains(&(addr.offset as u32))
 }
@@ -119,7 +120,7 @@ impl EventFilter {
                 range.contains(&u32::from(cpu.instruction.address))
             }
             (CpuInstruction(instr), Cpu(CpuEvent::Step(cpu))) => {
-                instr == &cpu.instruction.operation
+                instr.eq_ignore_ascii_case(&cpu.instruction.operation)
             }
             (CpuMemoryRead(range), MainBus(MainBusEvent::Read(addr, _, _))) => {
                 cpu_memory_in_range(*addr, range)
@@ -157,21 +158,54 @@ impl FromStr for EventFilter {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         use EventFilter::*;
-        let (key, arg) = s.split_once(' ').unwrap_or((s, ""));
-        Ok(match key.to_lowercase().as_str() {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            anyhow::bail!("Empty event filter");
+        }
+        let (key, arg) = trimmed
+            .split_once(char::is_whitespace)
+            .map_or((trimmed, ""), |(k, a)| (k, a.trim()));
+        let reject_arg = |name: &str| -> anyhow::Result<()> {
+            if !arg.is_empty() {
+                anyhow::bail!("Event filter `{name}` does not take arguments: `{arg}`");
+            }
+            Ok(())
+        };
+        Ok(match key.to_ascii_lowercase().as_str() {
             "pc" => CpuProgramCounter(parse_range(arg)?),
+            "r" => CpuMemoryRead(parse_range(arg)?),
+            "w" => CpuMemoryWrite(parse_range(arg)?),
+            "spc-pc" | "s-pc" => Spc700ProgramCounter(parse_range(arg)?),
+            "spc-r" | "s-r" => Spc700MemoryRead(parse_range(arg)?),
+            "spc-w" | "s-w" => Spc700MemoryWrite(parse_range(arg)?),
             "irq" => Interrupt(if arg.is_empty() {
                 None
             } else {
-                Some(NativeVectorTable::from_str(arg)?)
+                Some(NativeVectorTable::from_str(&arg.to_ascii_lowercase())?)
             }),
-            "r" => CpuMemoryRead(parse_range(arg)?),
-            "w" => CpuMemoryWrite(parse_range(arg)?),
-            "s-pc" => Spc700ProgramCounter(parse_range(arg)?),
-            "step" => CpuStep,
-            "s-step" => Spc700Step,
-            "unimplemented" => Unimplemented,
-            &_ => CpuInstruction(s.to_string()),
+            "step" => {
+                reject_arg("step")?;
+                CpuStep
+            }
+            "s-step" | "spc-step" => {
+                reject_arg("s-step")?;
+                Spc700Step
+            }
+            "error" => {
+                reject_arg("error")?;
+                ExecutionError
+            }
+            "unimplemented" => {
+                reject_arg("unimplemented")?;
+                Unimplemented
+            }
+            "instr" => {
+                if arg.is_empty() || !arg.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    anyhow::bail!("Invalid instruction filter `{s}`: expected `instr <mnemonic>`");
+                }
+                CpuInstruction(arg.to_string())
+            }
+            _ => anyhow::bail!("Unknown event filter `{s}`"),
         })
     }
 }
@@ -182,7 +216,7 @@ impl Display for EventFilter {
         match self {
             CpuStep => write!(f, "step"),
             CpuProgramCounter(range) => write!(f, "pc{}", format_range(range)),
-            CpuInstruction(s) => write!(f, "{s}"),
+            CpuInstruction(s) => write!(f, "instr {s}"),
             CpuMemoryRead(range) => write!(f, "r{}", format_range(range)),
             CpuMemoryWrite(range) => write!(f, "w{}", format_range(range)),
             ExecutionError => write!(f, "error"),
@@ -513,48 +547,48 @@ impl DebugEventCollector<()> for Debugger {
     fn on_event(&mut self, _event: ()) {}
 }
 
-/// Parses a hex 1234:5678 range string into a Range<u32>
-fn parse_range<T: PrimInt + UpperHex>(s: &str) -> anyhow::Result<Range<T>> {
-    let split = s.split_once(':');
-    if let Some((left, right)) = split {
+/// Parses a hex `1234:5678` inclusive range string into a `RangeInclusive<T>`.
+fn parse_range<T: PrimInt + UpperHex>(s: &str) -> anyhow::Result<RangeInclusive<T>> {
+    if let Some((left, right)) = s.split_once(':') {
         let start = if left.is_empty() {
             T::zero()
         } else {
-            T::from_str_radix(left, 16).map_err(|_| anyhow::anyhow!("Invalid range"))?
-            // TODO: better error message
+            T::from_str_radix(left, 16)
+                .map_err(|_| anyhow::anyhow!("Invalid range start `{left}` in `{s}`"))?
         };
         let end = if right.is_empty() {
             T::max_value()
         } else {
-            T::one() + T::from_str_radix(right, 16).map_err(|_| anyhow::anyhow!("Invalid range"))?
+            T::from_str_radix(right, 16)
+                .map_err(|_| anyhow::anyhow!("Invalid range end `{right}` in `{s}`"))?
         };
-        Ok(Range { start, end })
+        if start > end {
+            anyhow::bail!("Invalid range `{s}`: start exceeds end");
+        }
+        Ok(start..=end)
     } else if s.is_empty() {
-        Ok(Range {
-            start: T::zero(),
-            end: T::max_value(),
-        })
+        Ok(T::zero()..=T::max_value())
     } else {
-        let value = T::from_str_radix(s, 16).map_err(|_| anyhow::anyhow!("Invalid range"))?;
-        Ok(Range {
-            start: value,
-            end: value + T::one(),
-        })
+        let value =
+            T::from_str_radix(s, 16).map_err(|_| anyhow::anyhow!("Invalid hex address `{s}`"))?;
+        Ok(value..=value)
     }
 }
 
-/// Formats a Range<UInt> into the same format as [parse_range]
-fn format_range<T: PrimInt + UpperHex>(range: &Range<T>) -> String {
-    if range.start == T::zero() && range.end == T::max_value() {
-        "".to_string()
-    } else if range.start + T::one() == range.end {
-        format!(" {:X}", range.start)
-    } else if range.start == T::zero() {
-        format!(" :{:X}", range.end - T::one())
-    } else if range.end == T::max_value() {
-        format!(" {:X}:", range.start)
+/// Formats a `RangeInclusive<T>` into the same format as [`parse_range`].
+fn format_range<T: PrimInt + UpperHex>(range: &RangeInclusive<T>) -> String {
+    let start = *range.start();
+    let end = *range.end();
+    if start == T::zero() && end == T::max_value() {
+        String::new()
+    } else if start == end {
+        format!(" {start:X}")
+    } else if start == T::zero() {
+        format!(" :{end:X}")
+    } else if end == T::max_value() {
+        format!(" {start:X}:")
     } else {
-        format!(" {:X}:{:X}", range.start, range.end - T::one())
+        format!(" {start:X}:{end:X}")
     }
 }
 
@@ -564,41 +598,157 @@ mod test {
 
     #[test]
     fn test_parse_range() {
-        assert_eq!(parse_range("2:6").unwrap(), 2..7);
-        assert_eq!(parse_range("2:").unwrap(), 2..u32::MAX);
-        assert_eq!(parse_range(":6").unwrap(), 0..7);
-        assert_eq!(parse_range("6").unwrap(), 6..7);
-        assert_eq!(parse_range("").unwrap(), 0..u32::MAX);
+        assert_eq!(parse_range::<u32>("2:6").unwrap(), 2..=6);
+        assert_eq!(parse_range::<u32>("2:").unwrap(), 2..=u32::MAX);
+        assert_eq!(parse_range::<u32>(":6").unwrap(), 0..=6);
+        assert_eq!(parse_range::<u32>(":").unwrap(), 0..=u32::MAX);
+        assert_eq!(parse_range::<u32>("6").unwrap(), 6..=6);
+        assert_eq!(parse_range::<u32>("0").unwrap(), 0..=0);
+        assert_eq!(parse_range::<u32>("").unwrap(), 0..=u32::MAX);
+        assert_eq!(parse_range::<u32>("FFFFFFFF").unwrap(), u32::MAX..=u32::MAX);
+        assert_eq!(parse_range::<u16>("FFFF").unwrap(), u16::MAX..=u16::MAX);
+        assert_eq!(parse_range::<u16>("0:FFFF").unwrap(), 0..=u16::MAX);
+        assert_eq!(parse_range::<u16>("FFFF:").unwrap(), u16::MAX..=u16::MAX);
+        assert!(parse_range::<u32>("6:2").is_err());
+        assert!(parse_range::<u32>("GGGG").is_err());
+        assert!(parse_range::<u16>("10000").is_err());
     }
 
     #[test]
     fn test_format_range() {
-        assert_eq!(format_range(&(0..0x10)), " :F");
-        assert_eq!(format_range(&(0x6..0x7)), " 6");
-        assert_eq!(format_range(&(0x6..0x10)), " 6:F");
-        assert_eq!(format_range(&(0..u32::MAX)), "");
+        assert_eq!(format_range(&(0_u32..=0xF)), " :F");
+        assert_eq!(format_range(&(0_u32..=0)), " 0");
+        assert_eq!(format_range(&(0x6_u32..=0x6)), " 6");
+        assert_eq!(format_range(&(0x6_u32..=0xF)), " 6:F");
+        assert_eq!(format_range(&(0x6_u32..=u32::MAX)), " 6:");
+        assert_eq!(format_range(&(0_u32..=u32::MAX)), "");
+        assert_eq!(format_range(&(u32::MAX..=u32::MAX)), " FFFFFFFF");
+        assert_eq!(format_range(&(u16::MAX..=u16::MAX)), " FFFF");
     }
 
     #[test]
     fn test_trace_filter_format() {
         let check_format = |filter: &str, expected: EventFilter| {
-            assert_eq!(format!("{}", expected), filter);
+            assert_eq!(format!("{expected}"), filter);
             assert_eq!(filter.parse::<EventFilter>().unwrap(), expected);
         };
 
         use EventFilter::*;
-        check_format("pc 0", CpuProgramCounter(0..1));
-        check_format("jmp", CpuInstruction("jmp".to_string()));
-        check_format("irq nmi", Interrupt(Some(NativeVectorTable::Nmi)));
-        check_format("r 10:1F", CpuMemoryRead(0x10..0x20));
-        check_format("w", CpuMemoryWrite(0..u32::MAX));
+        check_format("step", CpuStep);
+        check_format("s-step", Spc700Step);
+        check_format("error", ExecutionError);
         check_format("unimplemented", Unimplemented);
+        check_format("pc 0", CpuProgramCounter(0..=0));
+        check_format("pc FFFFFFFF", CpuProgramCounter(u32::MAX..=u32::MAX));
+        check_format("instr JMP", CpuInstruction("JMP".to_string()));
+        check_format("irq", Interrupt(None));
+        check_format("irq nmi", Interrupt(Some(NativeVectorTable::Nmi)));
+        check_format("r 10:1F", CpuMemoryRead(0x10..=0x1F));
+        check_format("w", CpuMemoryWrite(0..=u32::MAX));
+        check_format("spc-pc FFFF", Spc700ProgramCounter(u16::MAX..=u16::MAX));
+        check_format("spc-r :FF", Spc700MemoryRead(0..=0xFF));
+        check_format("spc-w", Spc700MemoryWrite(0..=u16::MAX));
+
+        // Aliases and whitespace handling
+        assert_eq!(
+            "s-pc FFFF".parse::<EventFilter>().unwrap(),
+            Spc700ProgramCounter(u16::MAX..=u16::MAX)
+        );
+        assert_eq!(
+            "s-r 00F4:00F7".parse::<EventFilter>().unwrap(),
+            Spc700MemoryRead(0x00F4..=0x00F7)
+        );
+        assert_eq!(
+            "s-w 00F1".parse::<EventFilter>().unwrap(),
+            Spc700MemoryWrite(0x00F1..=0x00F1)
+        );
+        assert_eq!("spc-step".parse::<EventFilter>().unwrap(), Spc700Step);
+        assert_eq!(
+            "pc  8000".parse::<EventFilter>().unwrap(),
+            CpuProgramCounter(0x8000..=0x8000)
+        );
+        assert_eq!(
+            "irq NMI".parse::<EventFilter>().unwrap(),
+            Interrupt(Some(NativeVectorTable::Nmi))
+        );
+    }
+
+    #[test]
+    fn test_invalid_event_filters_rejected() {
+        for invalid in [
+            "",
+            "   ",
+            "bogus",
+            "LDA",
+            "instr",
+            "instr ",
+            "instr LDA STA",
+            "step 1",
+            "s-step 1",
+            "error extra",
+            "unimplemented extra",
+            "pc GGGG",
+            "pc 20:10",
+            "s-pc 10000",
+            "irq bogus",
+        ] {
+            assert!(
+                invalid.parse::<EventFilter>().is_err(),
+                "expected `{invalid}` to fail parsing"
+            );
+        }
+    }
+
+    #[test]
+    fn test_cpu_instruction_and_spc_max_matching() {
+        let mut cpu_state = CpuState::default();
+        cpu_state.instruction.operation = "LDA".to_string();
+        let cpu_event = DebugEvent::Cpu(CpuEvent::Step(cpu_state));
+        assert!("instr lda"
+            .parse::<EventFilter>()
+            .unwrap()
+            .matches(&cpu_event));
+        assert!("instr LDA"
+            .parse::<EventFilter>()
+            .unwrap()
+            .matches(&cpu_event));
+        assert!(!"instr STA"
+            .parse::<EventFilter>()
+            .unwrap()
+            .matches(&cpu_event));
+
+        let mut spc_state = Spc700State {
+            instruction: crate::common::address::InstructionMeta {
+                address: crate::common::address::AddressU16(0xFFFF),
+                operation: "NOP".to_string(),
+                operand_str: None,
+                effective_addr: None,
+            },
+            a: 0,
+            x: 0,
+            y: 0,
+            sp: crate::common::address::AddressU16(0x01EF),
+            status: String::new(),
+            spc_cycle: 0,
+            master_cycle: 0,
+        };
+        let spc_event = DebugEvent::Spc700(Spc700Event::Step(spc_state.clone()));
+        assert!(EventFilter::Spc700ProgramCounter(0..=u16::MAX).matches(&spc_event));
+        assert!("s-pc FFFF"
+            .parse::<EventFilter>()
+            .unwrap()
+            .matches(&spc_event));
+        spc_state.instruction.address = crate::common::address::AddressU16(0xFFFE);
+        assert!(!"s-pc FFFF"
+            .parse::<EventFilter>()
+            .unwrap()
+            .matches(&DebugEvent::Spc700(Spc700Event::Step(spc_state))));
     }
 
     #[test]
     fn cpu_memory_matches_ppu_register_mirrors() {
-        let write_filter = EventFilter::CpuMemoryWrite(0x2100..0x2140);
-        let read_filter = EventFilter::CpuMemoryRead(0x2100..0x2140);
+        let write_filter = EventFilter::CpuMemoryWrite(0x2100..=0x213F);
+        let read_filter = EventFilter::CpuMemoryRead(0x2100..=0x213F);
         let write = |bank, offset| {
             DebugEvent::MainBus(MainBusEvent::Write(AddressU24::new(bank, offset), 0x00, 0))
         };
@@ -622,8 +772,8 @@ mod test {
         assert!(!write_filter.matches(&write(0x00, 0x4200)));
         assert!(!read_filter.matches(&read(0x00, 0x4200)));
 
-        let wram_write = EventFilter::CpuMemoryWrite(0x7E2100..0x7E2140);
-        let wram_read = EventFilter::CpuMemoryRead(0x7E2100..0x7E2140);
+        let wram_write = EventFilter::CpuMemoryWrite(0x7E2100..=0x7E213F);
+        let wram_read = EventFilter::CpuMemoryRead(0x7E2100..=0x7E213F);
         assert!(wram_write.matches(&write(0x7E, 0x2122)));
         assert!(wram_read.matches(&read(0x7E, 0x2122)));
         assert!(!wram_write.matches(&write(0x00, 0x2122)));
@@ -963,7 +1113,7 @@ mod test {
         assert_eq!(d.interest_mask(), event_mask::UNIMPLEMENTED);
 
         d.with_break_points_mut(|bp| {
-            bp.push(EventFilter::CpuMemoryWrite(0x2100..0x2140));
+            bp.push(EventFilter::CpuMemoryWrite(0x2100..=0x213F));
         });
         assert_eq!(
             d.interest_mask(),
