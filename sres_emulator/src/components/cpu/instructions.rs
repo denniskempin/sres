@@ -140,7 +140,7 @@ pub fn jsr(cpu: &mut Cpu<impl MainBus>, operand: &Operand) {
             cpu.bus.cycle_io();
         }
     }
-    cpu.stack_push_u16(cpu.pc.offset - 1);
+    cpu.stack_push_u16(cpu.pc.sub(1_u16, Wrap::WrapBank).offset);
     cpu.pc.offset = operand.effective_addr().unwrap().offset;
 }
 
@@ -151,7 +151,7 @@ pub fn jsl(cpu: &mut Cpu<impl MainBus>, operand: &Operand) {
             cpu.bus.cycle_io();
         }
     }
-    cpu.stack_push_u24(u32::from(cpu.pc) - 1);
+    cpu.stack_push_u24(u32::from(cpu.pc.sub(1_u16, Wrap::WrapBank)));
     cpu.pc = operand.effective_addr().unwrap();
 }
 
@@ -715,6 +715,60 @@ pub fn mvp(cpu: &mut Cpu<impl MainBus>, operand: &Operand) {
         // Keep PC on this instruction until move is complete
         if cpu.a.value != 0xFFFF {
             cpu.pc = cpu.pc.sub(3_u8, Wrap::NoWrap);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::bus::Bus;
+    use crate::common::debug_events::noop_collector;
+    use crate::common::test_bus::TestBus;
+
+    #[test]
+    fn jsr_wraps_return_address_at_bank_start() {
+        let mut bus = TestBus::default();
+        // JSR $1234 placed at $00FFFD..=$00FFFF so PC wraps to $000000 after operand decode.
+        bus.memory.set(AddressU24::new(0x00, 0xFFFD), 0x20);
+        bus.memory.set(AddressU24::new(0x00, 0xFFFE), 0x34);
+        bus.memory.set(AddressU24::new(0x00, 0xFFFF), 0x12);
+
+        let mut cpu = Cpu::new(bus, noop_collector());
+        cpu.pc = AddressU24::new(0x00, 0xFFFD);
+        cpu.s = 0x01FF;
+        cpu.emulation_mode = false;
+
+        cpu.step();
+
+        assert_eq!(cpu.pc, AddressU24::new(0x00, 0x1234));
+        assert_eq!(cpu.s, 0x01FD);
+        assert_eq!(cpu.bus.peek_u8(AddressU24::new(0x00, 0x01FF)), Some(0xFF));
+        assert_eq!(cpu.bus.peek_u8(AddressU24::new(0x00, 0x01FE)), Some(0xFF));
+    }
+
+    #[test]
+    fn jsl_wraps_return_address_within_bank() {
+        for bank in [0x00u8, 0x02u8] {
+            let mut bus = TestBus::default();
+            // JSL $345678 placed at $BBFFFC..=$BBFFFF so PC wraps to $BB0000 after operand decode.
+            bus.memory.set(AddressU24::new(bank, 0xFFFC), 0x22);
+            bus.memory.set(AddressU24::new(bank, 0xFFFD), 0x78);
+            bus.memory.set(AddressU24::new(bank, 0xFFFE), 0x56);
+            bus.memory.set(AddressU24::new(bank, 0xFFFF), 0x34);
+
+            let mut cpu = Cpu::new(bus, noop_collector());
+            cpu.pc = AddressU24::new(bank, 0xFFFC);
+            cpu.s = 0x01FF;
+            cpu.emulation_mode = false;
+
+            cpu.step();
+
+            assert_eq!(cpu.pc, AddressU24::new(0x34, 0x5678));
+            assert_eq!(cpu.s, 0x01FC);
+            assert_eq!(cpu.bus.peek_u8(AddressU24::new(0x00, 0x01FF)), Some(bank));
+            assert_eq!(cpu.bus.peek_u8(AddressU24::new(0x00, 0x01FE)), Some(0xFF));
+            assert_eq!(cpu.bus.peek_u8(AddressU24::new(0x00, 0x01FD)), Some(0xFF));
         }
     }
 }

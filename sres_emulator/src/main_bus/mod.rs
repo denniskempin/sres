@@ -84,7 +84,13 @@ impl<PpuT: BusDeviceU24, ApuT: BusDeviceU24> MainBusImpl<PpuT, ApuT> {
         match self.memory_map(addr) {
             MemoryBlock::Ram(offset) => Some(self.wram[offset]),
             MemoryBlock::Rom(offset) => Some(self.rom[offset]),
-            MemoryBlock::Sram(offset) => Some(self.sram[offset]),
+            MemoryBlock::Sram(offset) => {
+                if self.sram.is_empty() {
+                    None
+                } else {
+                    Some(self.sram[offset % self.sram.len()])
+                }
+            }
             MemoryBlock::Register => match addr.offset {
                 0x2100..=0x213F => self.ppu.peek(addr),
                 0x2140..=0x217F => self.apu.peek(addr),
@@ -110,7 +116,13 @@ impl<PpuT: BusDeviceU24, ApuT: BusDeviceU24> MainBusImpl<PpuT, ApuT> {
         let value = match self.memory_map(addr) {
             MemoryBlock::Ram(offset) => self.wram[offset],
             MemoryBlock::Rom(offset) => self.rom[offset],
-            MemoryBlock::Sram(offset) => self.sram[offset],
+            MemoryBlock::Sram(offset) => {
+                if self.sram.is_empty() {
+                    0
+                } else {
+                    self.sram[offset % self.sram.len()]
+                }
+            }
             MemoryBlock::Register => match addr.offset {
                 0x2100..=0x213F => self.ppu.read(addr),
                 0x2140..=0x217F => self.apu.read(addr),
@@ -175,7 +187,12 @@ impl<PpuT: BusDeviceU24, ApuT: BusDeviceU24> MainBusImpl<PpuT, ApuT> {
                     .on_unimplemented(UnimplementedBehavior::RomWrite(addr));
                 self.rom[offset] = value;
             }
-            MemoryBlock::Sram(offset) => self.sram[offset] = value,
+            MemoryBlock::Sram(offset) => {
+                if !self.sram.is_empty() {
+                    let len = self.sram.len();
+                    self.sram[offset % len] = value;
+                }
+            }
             MemoryBlock::Register => match addr.offset {
                 0x2100..=0x213F => self.ppu.write(addr, value),
                 0x2140..=0x217F => self.apu.write(addr, value),
@@ -626,5 +643,68 @@ mod tests {
         assert_eq!(bus.wram.len(), WRAM_SIZE);
         assert_eq!(bus.rom[0], 0x11);
         assert_eq!(bus.rom[ROM_SIZE - 1], 0x22);
+    }
+
+    #[test]
+    fn sram_zero_length_returns_safe_defaults() {
+        use crate::common::debug_events::noop_collector;
+        use crate::components::ppu::Ppu;
+
+        for (mode, addrs) in [
+            (
+                MappingMode::LoRom,
+                [AddressU24::new(0x70, 0x0000), AddressU24::new(0x7D, 0x7FFF)],
+            ),
+            (
+                MappingMode::HiRom,
+                [AddressU24::new(0x30, 0x6000), AddressU24::new(0x3F, 0x7FFF)],
+            ),
+        ] {
+            let mut cartridge = Cartridge::with_program(&[]);
+            cartridge.header.mapping_mode = mode;
+            assert!(cartridge.sram.is_empty());
+
+            let mut bus = MainBusImpl::new(&cartridge, Ppu::new(), Ppu::new(), noop_collector());
+            for addr in addrs {
+                assert_eq!(bus.bus_peek(addr), None);
+                assert_eq!(bus.bus_read(addr), 0);
+                bus.bus_write(addr, 0xAB);
+                assert_eq!(bus.bus_peek(addr), None);
+                assert_eq!(bus.bus_read(addr), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn sram_mirrored_access_wraps_modulo_len() {
+        use crate::common::debug_events::noop_collector;
+        use crate::components::ppu::Ppu;
+
+        for (mode, base_addr, mirror_addr, bank_mirror_addr) in [
+            (
+                MappingMode::LoRom,
+                AddressU24::new(0x70, 0x0005),
+                AddressU24::new(0x70, 0x0805),
+                AddressU24::new(0x71, 0x0005),
+            ),
+            (
+                MappingMode::HiRom,
+                AddressU24::new(0x30, 0x6005),
+                AddressU24::new(0x30, 0x6805),
+                AddressU24::new(0x31, 0x6005),
+            ),
+        ] {
+            let mut cartridge = Cartridge::with_program(&[]);
+            cartridge.header.mapping_mode = mode;
+            cartridge.sram = vec![0; 0x800];
+
+            let mut bus = MainBusImpl::new(&cartridge, Ppu::new(), Ppu::new(), noop_collector());
+            bus.bus_write(mirror_addr, 0x5A);
+
+            assert_eq!(bus.bus_peek(base_addr), Some(0x5A));
+            assert_eq!(bus.bus_read(base_addr), 0x5A);
+            assert_eq!(bus.bus_peek(mirror_addr), Some(0x5A));
+            assert_eq!(bus.bus_read(bank_mirror_addr), 0x5A);
+        }
     }
 }

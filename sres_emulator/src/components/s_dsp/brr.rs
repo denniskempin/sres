@@ -60,9 +60,13 @@ impl BrrDecoder {
                     return None;
                 }
             }
-            let new_index = self.memory_index + 9;
-            let block =
-                BrrBlock::from_bytes(memory[self.memory_index..new_index].try_into().unwrap());
+            if memory.is_empty() {
+                return None;
+            }
+            let len = memory.len();
+            let base = self.memory_index % len;
+            let raw_block: [u8; 9] = std::array::from_fn(|i| memory[(base + i) % len]);
+            let block = BrrBlock::from_bytes(&raw_block);
 
             // Store header if this is an end block
             if block.header.end() {
@@ -71,7 +75,7 @@ impl BrrDecoder {
 
             let samples = self.decode(&block);
             self.current_block.extend(samples.iter());
-            self.memory_index = new_index;
+            self.memory_index = (base + 9) % len;
         }
         self.current_block.pop_front()
     }
@@ -306,5 +310,29 @@ mod tests {
         let decoded: Vec<i16> = decoder.iter(&brr_data).collect();
 
         compare_wav_against_golden(&decoded, &prefix);
+    }
+
+    #[test]
+    fn test_brr_wraps_64k_boundary() {
+        let mut memory = vec![0u8; 0x10000];
+        // Filter 0, left_shift = 6, end = true, loop = false, impulse sample = 1 in high nibble of byte 1.
+        let header = BrrBlockHeader::new(true, false, 0, 6).0;
+        let block = [header, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let start = 0xFFFC;
+        for (i, &byte) in block.iter().enumerate() {
+            memory[(start + i) % 0x10000] = byte;
+        }
+
+        let mut decoder = BrrDecoder::new(start);
+        let decoded: Vec<i16> = decoder.iter(&memory).collect();
+
+        assert_eq!(decoded, [32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(decoder.memory_index, 5);
+    }
+
+    #[test]
+    fn test_brr_empty_memory_returns_none() {
+        let mut decoder = BrrDecoder::new(0);
+        assert_eq!(decoder.next_sample(&[]), None);
     }
 }

@@ -315,9 +315,16 @@ impl Voice {
     }
 
     pub fn dir_info(&self, memory: &[u8], dir: usize) -> (u16, u16) {
-        let source_addr = dir + self.sample_source as usize * 4;
-        let start_addr = u16::from_le_bytes([memory[source_addr], memory[source_addr + 1]]);
-        let loop_addr = u16::from_le_bytes([memory[source_addr + 2], memory[source_addr + 3]]);
+        if memory.is_empty() {
+            return (0, 0);
+        }
+        let len = memory.len();
+        let source_addr = dir.wrapping_add(self.sample_source as usize * 4) % len;
+        let start_addr = u16::from_le_bytes([memory[source_addr], memory[(source_addr + 1) % len]]);
+        let loop_addr = u16::from_le_bytes([
+            memory[(source_addr + 2) % len],
+            memory[(source_addr + 3) % len],
+        ]);
         (start_addr, loop_addr)
     }
 
@@ -643,5 +650,32 @@ mod test {
         env.key_off();
         env.update(8, adsr1_off, adsr2, Gain(0x7F));
         assert_eq!(env.value(), 0x610);
+    }
+
+    #[test]
+    fn dir_info_wraps_64k_boundary() {
+        let mut memory = vec![0u8; 0x10000];
+        // Entry at wrapped address 0x0000: start = 0x1234, loop = 0x5678
+        memory[0x0000..0x0004].copy_from_slice(&[0x34, 0x12, 0x78, 0x56]);
+        // Entry at wrapped address 0x02FC: start = 0x9ABC, loop = 0xDEF0
+        memory[0x02FC..0x0300].copy_from_slice(&[0xBC, 0x9A, 0xF0, 0xDE]);
+
+        let mut voice = Voice {
+            sample_source: 0x40,
+            ..Default::default()
+        };
+        // DIR = $FF ($FF00) + $40 * 4 ($0100) = $10000 -> wraps to $0000
+        assert_eq!(voice.dir_info(&memory, 0xFF00), (0x1234, 0x5678));
+
+        // DIR = $FD ($FD00) + $C0 * 4 ($0300) = $10000 -> wraps to $0000
+        voice.sample_source = 0xC0;
+        assert_eq!(voice.dir_info(&memory, 0xFD00), (0x1234, 0x5678));
+
+        // DIR = $FF ($FF00) + $FF * 4 ($03FC) = $102FC -> wraps to $02FC
+        voice.sample_source = 0xFF;
+        assert_eq!(voice.dir_info(&memory, 0xFF00), (0x9ABC, 0xDEF0));
+
+        // Empty slice returns safe default without panicking.
+        assert_eq!(voice.dir_info(&[], 0xFF00), (0, 0));
     }
 }

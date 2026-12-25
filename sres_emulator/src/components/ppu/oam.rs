@@ -1,4 +1,4 @@
-//! 544-byte OAM (`Oam`, 128 `Sprite`s). Address wraps modulo 544; `get_all_sprites_on_scanline` stops at 32 and returns higher index first.
+//! 544-byte OAM (`Oam`, 128 `Sprite`s). 10-bit address mirrors `$220–$3FF` onto `$200–$21F`; `get_all_sprites_on_scanline` stops at 32 and returns higher index first.
 use std::fmt::Display;
 use std::fmt::Formatter;
 
@@ -62,6 +62,7 @@ impl Oam {
     }
 
     pub fn write_oamaddh(&mut self, value: u8) {
+        self.current_addr.0.set_bit(0, false);
         self.current_addr.0.set_bit(9, value.bit(0));
     }
 
@@ -111,20 +112,21 @@ impl Oam {
     ///           If internal_oamadd >= $200, [internal_oamadd] = value
     ///           internal_oamadd = internal_oamadd + 1
     pub fn write_oamdata(&mut self, value: u8) {
-        if !self.current_addr.0.bit(0) {
+        let addr = self.current_addr.0 & 0x3FF;
+        if !addr.bit(0) {
             self.latch = Some(value);
         }
-        match self.current_addr.0 {
+        match addr {
             0..=0x1FF => {
-                if self.current_addr.0.bit(0) {
-                    self.memory[usize::from(self.current_addr) - 1] = self.latch.unwrap();
-                    self.memory[usize::from(self.current_addr)] = value;
+                if addr.bit(0) {
+                    let index = addr as usize;
+                    self.memory[index - 1] = self.latch.unwrap_or(0);
+                    self.memory[index] = value;
                 }
             }
-            0x200..=0x21F => {
-                self.memory[usize::from(self.current_addr)] = value;
+            _ => {
+                self.memory[self.current_addr.memory_index()] = value;
             }
-            _ => {}
         }
         self.current_addr.increment();
     }
@@ -139,13 +141,13 @@ impl Oam {
     /// On read: value = [internal_oamadd]
     ///          internal_oamadd = internal_oamadd + 1
     pub fn read_oamdataread(&mut self) -> u8 {
-        let value = self.memory[usize::from(self.current_addr)];
+        let value = self.memory[self.current_addr.memory_index()];
         self.current_addr.increment();
         value
     }
 
     pub fn peek_oamdataread(&self) -> u8 {
-        self.memory[usize::from(self.current_addr)]
+        self.memory[self.current_addr.memory_index()]
     }
 
     /// Sprites on this scanline, ordered for correct compositing: **higher OAM index first**.
@@ -193,21 +195,16 @@ struct OamAddr(u16);
 
 impl OamAddr {
     pub fn increment(&mut self) {
-        self.0 = self.0.wrapping_add(1) % 544;
+        self.0 = self.0.wrapping_add(1) & 0x3FF;
     }
-}
 
-impl std::ops::Add<u16> for OamAddr {
-    type Output = Self;
-
-    fn add(self, rhs: u16) -> Self::Output {
-        Self((self.0 + rhs) % 544)
-    }
-}
-
-impl From<OamAddr> for usize {
-    fn from(addr: OamAddr) -> Self {
-        addr.0 as usize
+    pub fn memory_index(self) -> usize {
+        let addr = (self.0 & 0x3FF) as usize;
+        if addr < 0x200 {
+            addr
+        } else {
+            0x200 + (addr & 0x1F)
+        }
     }
 }
 
@@ -388,5 +385,65 @@ mod tests {
             pos10 < pos0,
             "expected sprite 10 before sprite 0 in decode order, got {ids:?}"
         );
+    }
+
+    #[test]
+    fn oam_high_address_mirrors_and_wraps_10_bit() {
+        let mut oam = Oam::new();
+
+        // OAMADD = $110 -> internal byte address $220 (mirrors $200).
+        oam.write_oamaddl(0x10);
+        oam.write_oamaddh(0x01);
+        oam.write_oamdata(0x5A);
+        assert_eq!(oam.memory[0x200], 0x5A);
+
+        // OAMADD = $1FF -> internal byte address $3FE (mirrors $21E).
+        oam.write_oamaddl(0xFF);
+        oam.write_oamaddh(0x01);
+        oam.write_oamdata(0xA1);
+        oam.write_oamdata(0xB2);
+        assert_eq!(oam.memory[0x21E], 0xA1);
+        assert_eq!(oam.memory[0x21F], 0xB2);
+        // After writing $3FF, internal address wraps to $000.
+        assert_eq!(oam.current_addr.0, 0x000);
+
+        // Peek and read from mirrored $3FE/$3FF.
+        oam.write_oamaddl(0xFF);
+        oam.write_oamaddh(0x01);
+        assert_eq!(oam.peek_oamdataread(), 0xA1);
+        assert_eq!(oam.read_oamdataread(), 0xA1);
+        assert_eq!(oam.peek_oamdataread(), 0xB2);
+        assert_eq!(oam.read_oamdataread(), 0xB2);
+        assert_eq!(oam.current_addr.0, 0x000);
+    }
+
+    #[test]
+    fn oam_write_oamaddh_clears_low_bit() {
+        let mut oam = Oam::new();
+        oam.memory[0x000] = 0x11;
+        oam.memory[0x001] = 0x22;
+
+        // Advance to odd address $001.
+        assert_eq!(oam.read_oamdataread(), 0x11);
+        assert_eq!(oam.current_addr.0, 0x001);
+
+        // Writing OAMADDH clears bit 0 back to even address $000.
+        oam.write_oamaddh(0x00);
+        assert_eq!(oam.current_addr.0, 0x000);
+        assert_eq!(oam.peek_oamdataread(), 0x11);
+    }
+
+    #[test]
+    fn oam_write_oamdata_without_latch_uses_zero() {
+        let mut oam = Oam::new();
+        oam.memory[0x000] = 0xFF;
+
+        // Read once from $000 so current_addr == $001 while latch is still None.
+        assert_eq!(oam.read_oamdataread(), 0xFF);
+        assert_eq!(oam.latch, None);
+
+        oam.write_oamdata(0xAB);
+        assert_eq!(oam.memory[0x000], 0x00);
+        assert_eq!(oam.memory[0x001], 0xAB);
     }
 }

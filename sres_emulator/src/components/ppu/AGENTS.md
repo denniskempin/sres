@@ -9,7 +9,7 @@ Ricoh 5C77 PPU. `Ppu` facade over serializable `PpuState`.
 | `mod.rs` | `Ppu`, `PpuState`, `Framebuffer`. `$2100–$213F` decode. `update_clock` → `draw_scanline`. |
 | `vram.rs` | `Vram`. `VMAIN` increment 1/32/128; remapping bits log error. |
 | `cgram.rs` | `CgRam`. `CGADD`/`CGDATA` low-byte latch. |
-| `oam.rs` | `Oam`, `Sprite`. Address wraps modulo 544; scanline cull 32. |
+| `oam.rs` | `Oam`, `Sprite`. 10-bit address mirrors `$220–$3FF` onto `$200–$21F`; scanline cull 32. |
 | `debug.rs` | `PpuDebug`, `VramRenderSelection`. |
 
 ## Behaviors & Gotchas
