@@ -39,8 +39,8 @@ Run from the repo root. Do not edit until step 6.
 **Skills and agents**
 
 ```bash
-ls .cursor/skills/*/SKILL.md .cursor/agents/*.md .github/agents/*.md
-for f in .cursor/skills/*/SKILL.md; do
+ls .agents/skills/*/SKILL.md .agents/agents/*.md .github/agents/*.md
+for f in .agents/skills/*/SKILL.md; do
   dir=$(basename "$(dirname "$f")")
   name=$(sed -n 's/^name: //p' "$f" | head -1)
   desc=$(sed -n 's/^description: //p' "$f" | head -1)
@@ -50,7 +50,7 @@ done
 
 **Docs freshness:** run step 0 of `write-agents-docs` (missing directory `AGENTS.md`, missing `//!`, `AGENTS.md` older than its code, chain `wc -c`).
 
-**Command surfaces:** extract every clippy, nextest, fmt, wasm, trunk, and llvm-cov invocation from `AGENTS.md` (Commands), `check-all.sh`, `fix-all.sh`, `.github/workflows/postsubmit.yml`, and `.cursor/skills/code-review/references/review-guide.md` §10. Fill a table: surface × command. Do not treat today's flags as the spec; treat the files as the spec.
+**Command surfaces:** extract every clippy, nextest, fmt, wasm, trunk, and llvm-cov invocation from `AGENTS.md` (Commands), `check-all.sh`, `fix-all.sh`, `.github/workflows/postsubmit.yml`, and `.agents/skills/code-review/references/review-guide.md` §10. Fill a table: surface × command. Do not treat today's flags as the spec; treat the files as the spec.
 
 **Toolchain and crates**
 
@@ -77,7 +77,7 @@ Flag each miss:
 | Discoverability | A skill agents should find from the root has no Reference bullet in root `AGENTS.md` |
 | Near-miss | A sibling that shares keywords lacks a `Do not use` pointer |
 | Policy | A skill restates root `AGENTS.md` architecture, commands, variants, or error-handling |
-| Agents | `.cursor/agents/` or `.github/agents/` file names a tool, MCP, or workflow this repo does not use |
+| Agents | `.agents/agents/` or `.github/agents/` file names a tool, MCP, or workflow this repo does not use |
 | Links | A markdown link from a skill, review-guide, or `AGENTS.md` Reference does not resolve |
 | Budgets | A file exceeds the cap in `write-agents-docs` Budgets |
 

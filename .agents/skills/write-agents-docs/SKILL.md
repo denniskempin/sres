@@ -5,7 +5,7 @@ description: "Write or refresh AGENTS.md files and //! file headers in the SRES 
 
 # Writing AGENTS.md and `//!` headers
 
-Scope: `AGENTS.md` files and the leading `//!` block of `.rs` files. Not in scope: `///` item docs, code changes, implementation plans or issue comments, conversation retrospectives (`.cursor/skills/agent-retro/`), `.cursor/skills/` authorship, Linear project facts (`.cursor/skills/linear/`), periodic crate/CI/skill housekeeping (`.cursor/skills/health-audit/`). Policy lives in the root `AGENTS.md`; the code-review skill enforces it. Do not restate it.
+Scope: `AGENTS.md` files and the leading `//!` block of `.rs` files. Not in scope: `///` item docs, code changes, implementation plans or issue comments, conversation retrospectives (`.agents/skills/agent-retro/`), `.agents/skills/` authorship, Linear project facts (`.agents/skills/linear/`), periodic crate/CI/skill housekeeping (`.agents/skills/health-audit/`). Policy lives in the root `AGENTS.md`; the code-review skill enforces it. Do not restate it.
 
 ## How these files are consumed
 
@@ -125,7 +125,7 @@ Use subagents when step 0 yields more than 3 directories or more than 10 files. 
 Order matters. Children dedupe against the final text of their parents, so process top-down in waves: all directories at depth N in one parallel batch, then depth N+1. Never run a parent and its child in the same batch. Sibling directories (`components/cpu`, `components/ppu`, `components/spc700`) go in one batch.
 
 Subagents do not see this conversation. Each prompt must be self-contained and include:
-- "Read `.cursor/skills/write-agents-docs/SKILL.md` first and follow it exactly."
+- "Read `.agents/skills/write-agents-docs/SKILL.md` first and follow it exactly."
 - The one target directory, its ancestor `AGENTS.md` paths in order, and the current chain size in bytes.
 - Whether the target `AGENTS.md` exists (edit) or not (create from the template).
 - The `.rs` files in that directory that lack a `//!` header.

@@ -282,7 +282,7 @@ Do not commit `corpus/`, `artifacts/`, `coverage/`.
 - Hardware registers documented with bit diagrams where non-obvious (see DMA in `main_bus/dma.rs`).
 - Non-obvious timing/quirks get a short comment — do not restate the code.
 - Cross-cutting architecture goes in the root `AGENTS.md`; directory facts in the nearest `AGENTS.md`; nothing duplicated across levels.
-- `AGENTS.md` and `//!` edits follow `.cursor/skills/write-agents-docs/SKILL.md`.
+- `AGENTS.md` and `//!` edits follow `.agents/skills/write-agents-docs/SKILL.md`.
 - Architecture or test-strategy changes update the affected `AGENTS.md` in the same PR.
 
 **Reject:** Stale `AGENTS.md` after architectural changes, including a stale root `## Entry Point Call Chain` or `## Testing Strategy`; hardware behavior described only in the PR description; a directory `AGENTS.md` restating root content.

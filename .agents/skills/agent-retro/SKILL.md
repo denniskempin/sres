@@ -34,7 +34,7 @@ Do not use for:
 2. **Inventory.** Read, in order:
    - Root `AGENTS.md`
    - The nearest directory `AGENTS.md` for every area the conversation touched
-   - Every `.cursor/skills/*/SKILL.md` frontmatter (`name` + `description`). Open a body only when the description might already cover the friction
+   - Every `.agents/skills/*/SKILL.md` frontmatter (`name` + `description`). Open a body only when the description might already cover the friction
 3. **Extract friction.** List only events that cost retries, wrong-layer edits, failed commands, user corrections, or long rediscovery. Ignore smooth work.
 4. **Classify** each item with the table below. Drop one-offs.
 5. **Generalize.** Run the gate on every survivor. Fail → move to `## Rejected`.
@@ -81,7 +81,7 @@ Prefer **improving** an existing skill (description triggers, `When` near-misses
 - No existing skill covers it
 - The work is not a fact that belongs in `AGENTS.md`
 
-New skills live at `.cursor/skills/<name>/SKILL.md` with `name` equal to the folder (kebab-case, `[a-z0-9-]`). Description: what + when + near-miss `Do not use`. Body: `When` → numbered procedure → gotchas → pointers to `AGENTS.md` / other skills. Policy stays in `AGENTS.md`; the skill does not copy it.
+New skills live at `.agents/skills/<name>/SKILL.md` with `name` equal to the folder (kebab-case, `[a-z0-9-]`). Description: what + when + near-miss `Do not use`. Body: `When` → numbered procedure → gotchas → pointers to `AGENTS.md` / other skills. Policy stays in `AGENTS.md`; the skill does not copy it.
 
 After adding a skill agents should discover from the root, add one Reference bullet in root `AGENTS.md`. Add a `Do not use` near-miss on sibling skills that share keywords.
 

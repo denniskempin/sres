@@ -28,8 +28,8 @@ Statuses: `Backlog`, `Todo`, `In Progress`, `In Review`, `Done`, `Canceled`, `Du
 
 ## Tools
 
-1. Discover schemas with `GetDynamicTools` namespace `Linear` before the first call. If the namespace is `needsAuth`, authenticate.
-2. `gh` is read-only. GitHub PRs use `ManagePullRequest`. Linear attachments can 404; confirm the PR with `gh` / REST.
+1. Use the configured Linear MCP server tools (authenticate if prompted).
+2. Linear attachments can 404; confirm PRs with `gh` / GitHub REST when needed.
 
 | Tool | Use |
 |------|-----|

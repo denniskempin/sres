@@ -107,11 +107,11 @@ Capture mid-frame MMIO with `Debugger` `EventFilter` log points, not a device-sp
 ## Reference
 
 - `docs/index.md` — indexed hardware reference docs (fullsnes.txt extracts and nesdev.org articles). Covers PPU, APU, DMA, memory maps, CPU opcodes, timing, and controllers. Use keyword search within the index to find the relevant file.
-- `.cursor/skills/code-review/SKILL.md` — independent code-owner review via a readonly subagent. Checks: `.cursor/skills/code-review/references/review-guide.md`.
-- `.cursor/skills/linear/SKILL.md` — Linear team, `SRES-#` identifiers, comments, and MCP tools.
-- `.cursor/skills/write-agents-docs/SKILL.md` — follow it when editing any `AGENTS.md` or `//!` file header.
-- `.cursor/skills/agent-retro/SKILL.md` — only when the user asks to retro a conversation. Suggest only; apply `AGENTS.md` edits with `write-agents-docs`. Skip for implementation plans, issues, and ordinary coding.
-- `.cursor/skills/health-audit/SKILL.md` — periodic housekeeping: agent/skill files, crate/toolchain freshness, CI alignment and speed.
+- `.agents/skills/code-review/SKILL.md` — independent code-owner review via a readonly subagent. Checks: `.agents/skills/code-review/references/review-guide.md`.
+- `.agents/skills/linear/SKILL.md` — Linear team, `SRES-#` identifiers, comments, and MCP tools.
+- `.agents/skills/write-agents-docs/SKILL.md` — follow it when editing any `AGENTS.md` or `//!` file header.
+- `.agents/skills/agent-retro/SKILL.md` — only when the user asks to retro a conversation. Suggest only; apply `AGENTS.md` edits with `write-agents-docs`. Skip for implementation plans, issues, and ordinary coding.
+- `.agents/skills/health-audit/SKILL.md` — periodic housekeeping: agent/skill files, crate/toolchain freshness, CI alignment and speed.
 
 ## Subdirectory AGENTS.md Files
 
@@ -135,3 +135,4 @@ Each module and test directory under `sres_emulator/` and `sres_egui/src` has it
 ## Important Agent Rules
 - **Concise**: Speak concisely, drop conversational fillers, pleasantries, rambling explanations. Use simple and direct language.
 - **Push back**: Do not blindly agree with inefficient, illogical or requests that lead to bad outcomes. Push back by stating the technical blocker in direct language.
+- **Linear commit links**: Include the `SRES-N` issue identifier in commit messages for issue work (e.g. `Fix foo (SRES-46)`); normalize `SRE-N` to `SRES-N`. See `.agents/skills/linear/SKILL.md`.
