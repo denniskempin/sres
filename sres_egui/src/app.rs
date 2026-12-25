@@ -220,7 +220,7 @@ impl EmulatorApp {
             ui.allocate_exact_size(desired_size, Sense::focusable_noninteractive());
         Image::new((
             self.framebuffer_texture.id(),
-            self.framebuffer_texture.size_vec2(),
+            self.framebuffer_texture.resolution_vec2(),
         ))
         .paint_at(ui, whole_rect);
     }

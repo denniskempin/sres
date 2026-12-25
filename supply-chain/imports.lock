@@ -131,50 +131,50 @@ user-login = "kchibisov"
 user-name = "Kirill Chibisov"
 
 [[publisher.ecolor]]
-version = "0.36.2"
-when = "2026-09-08"
+version = "0.38.1"
+when = "2026-12-15"
 user-id = 197939
 user-login = "rerunio"
 user-name = "Rerun"
 
 [[publisher.eframe]]
-version = "0.36.2"
-when = "2026-09-08"
+version = "0.38.1"
+when = "2026-12-15"
 user-id = 197939
 user-login = "rerunio"
 user-name = "Rerun"
 
 [[publisher.egui]]
-version = "0.36.2"
-when = "2026-09-08"
+version = "0.38.1"
+when = "2026-12-15"
 user-id = 197939
 user-login = "rerunio"
 user-name = "Rerun"
 
 [[publisher.egui-winit]]
-version = "0.36.2"
-when = "2026-09-08"
+version = "0.38.1"
+when = "2026-12-15"
 user-id = 197939
 user-login = "rerunio"
 user-name = "Rerun"
 
 [[publisher.egui_extras]]
-version = "0.36.2"
-when = "2026-09-08"
+version = "0.38.1"
+when = "2026-12-15"
 user-id = 197939
 user-login = "rerunio"
 user-name = "Rerun"
 
 [[publisher.egui_glow]]
-version = "0.36.2"
-when = "2026-09-08"
+version = "0.38.1"
+when = "2026-12-15"
 user-id = 197939
 user-login = "rerunio"
 user-name = "Rerun"
 
 [[publisher.emath]]
-version = "0.36.2"
-when = "2026-09-08"
+version = "0.38.1"
+when = "2026-12-15"
 user-id = 197939
 user-login = "rerunio"
 user-name = "Rerun"
@@ -194,15 +194,15 @@ user-login = "epage"
 user-name = "Ed Page"
 
 [[publisher.epaint]]
-version = "0.36.2"
-when = "2026-09-08"
+version = "0.38.1"
+when = "2026-12-15"
 user-id = 197939
 user-login = "rerunio"
 user-name = "Rerun"
 
 [[publisher.epaint_default_fonts]]
-version = "0.36.2"
-when = "2026-09-08"
+version = "0.38.1"
+when = "2026-12-15"
 user-id = 197939
 user-login = "rerunio"
 user-name = "Rerun"
@@ -215,8 +215,8 @@ user-login = "nical"
 user-name = "Nicolas Silva"
 
 [[publisher.fearless_simd]]
-version = "0.4.1"
-when = "2026-05-16"
+version = "1.4.0"
+when = "2026-12-21"
 user-id = 288469
 user-login = "LaurenzV"
 user-name = "Laurenz Stampfl"
@@ -234,8 +234,8 @@ user-login = "Byron"
 user-name = "Sebastian Thiel"
 
 [[publisher.glifo]]
-version = "0.2.0"
-when = "2026-07-29"
+version = "0.5.0"
+when = "2026-11-11"
 user-id = 288469
 user-login = "LaurenzV"
 user-name = "Laurenz Stampfl"
@@ -281,6 +281,12 @@ when = "2026-07-03"
 user-id = 299582
 user-login = "behdad"
 user-name = "Behdad Esfahbod"
+
+[[publisher.hashbrown]]
+version = "0.15.5"
+when = "2025-08-07"
+user-id = 55123
+user-login = "rust-lang-owner"
 
 [[publisher.hashbrown]]
 version = "0.17.1"
@@ -383,8 +389,8 @@ user-login = "madsmtm"
 user-name = "Mads Marquart"
 
 [[publisher.objc2]]
-version = "0.6.4"
-when = "2026-02-26"
+version = "0.6.5"
+when = "2026-10-05"
 user-id = 36629
 user-login = "madsmtm"
 user-name = "Mads Marquart"
@@ -561,8 +567,8 @@ when = "2026-05-13"
 trusted-publisher = "github:taiki-e/pin-project"
 
 [[publisher.pin-project-lite]]
-version = "0.2.17"
-when = "2026-02-27"
+version = "0.2.19"
+when = "2026-12-02"
 trusted-publisher = "github:taiki-e/pin-project-lite"
 
 [[publisher.png]]
@@ -628,29 +634,29 @@ user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.serde]]
-version = "1.0.229"
-when = "2026-07-18"
+version = "1.0.230"
+when = "2026-12-08"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.serde_core]]
-version = "1.0.229"
-when = "2026-07-18"
+version = "1.0.230"
+when = "2026-12-08"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.serde_derive]]
-version = "1.0.229"
-when = "2026-07-18"
+version = "1.0.230"
+when = "2026-12-08"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.serde_json]]
-version = "1.0.154"
-when = "2026-10-11"
+version = "1.0.157"
+when = "2026-12-07"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
@@ -672,13 +678,6 @@ user-name = "Ashley Wulber"
 [[publisher.smithay-client-toolkit]]
 version = "0.20.0"
 when = "2025-08-08"
-user-id = 111182
-user-login = "wash2"
-user-name = "Ashley Wulber"
-
-[[publisher.smithay-clipboard]]
-version = "0.7.3"
-when = "2025-11-02"
 user-id = 111182
 user-login = "wash2"
 user-name = "Ashley Wulber"
@@ -754,15 +753,15 @@ user-login = "Manishearth"
 user-name = "Manish Goregaokar"
 
 [[publisher.vello_common]]
-version = "0.1.0"
-when = "2026-07-29"
+version = "0.4.0"
+when = "2026-11-11"
 user-id = 288469
 user-login = "LaurenzV"
 user-name = "Laurenz Stampfl"
 
 [[publisher.vello_cpu]]
-version = "0.1.0"
-when = "2026-07-29"
+version = "0.4.0"
+when = "2026-11-11"
 user-id = 288469
 user-login = "LaurenzV"
 user-name = "Laurenz Stampfl"
@@ -826,20 +825,6 @@ when = "2026-06-19"
 user-id = 4118
 user-login = "ids1024"
 user-name = "Ian Douglas Scott"
-
-[[publisher.wayland-protocols-experimental]]
-version = "20250721.0.1"
-when = "2025-07-29"
-user-id = 4118
-user-login = "ids1024"
-user-name = "Ian Douglas Scott"
-
-[[publisher.wayland-protocols-misc]]
-version = "0.3.12"
-when = "2026-03-31"
-user-id = 1557
-user-login = "elinorbgr"
-user-name = "Elinor B."
 
 [[publisher.wayland-protocols-plasma]]
 version = "0.3.12"
@@ -917,7 +902,7 @@ who = "Nick Fitzgerald <fitzgen@gmail.com>"
 criteria = ["safe-to-deploy", "ai-safe-to-run"]
 user-id = 696 # Nick Fitzgerald (fitzgen)
 start = "2019-03-16"
-end = "2026-08-21"
+end = "2027-12-09"
 
 [[audits.bytecode-alliance.audits.adler2]]
 who = "Alex Crichton <alex@alexcrichton.com>"
@@ -1883,6 +1868,12 @@ who = "Manish Goregaokar <manishearth@google.com>"
 criteria = ["safe-to-deploy", "ai-safe-to-run"]
 version = "1.13.2"
 aggregated-from = "https://chromium.googlesource.com/chromium/src/+/main/third_party/rust/chromium_crates_io/supply-chain/audits.toml?format=TEXT"
+
+[[audits.google.audits.strength_reduce]]
+who = "Li-Yu Yu <aaronyu@google.com>"
+criteria = "ai-safe-to-run"
+version = "0.2.4"
+aggregated-from = "https://chromium.googlesource.com/chromiumos/third_party/rust_crates/+/refs/heads/main/cargo-vet/audits.toml?format=TEXT"
 
 [[audits.google.audits.strum]]
 who = "danakj@chromium.org"

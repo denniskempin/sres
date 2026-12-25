@@ -33,6 +33,7 @@ windows_sys_052 = { package = "windows-sys", path = "supply-chain/noop-crates/wi
 windows_sys_059 = { package = "windows-sys", path = "supply-chain/noop-crates/windows-sys-0.59" }
 windows_sys_060 = { package = "windows-sys", path = "supply-chain/noop-crates/windows-sys-0.60" }
 windows_sys_061 = { package = "windows-sys", path = "supply-chain/noop-crates/windows-sys-0.61" }
+windows_sys_0101 = { package = "windows-sys", path = "supply-chain/noop-crates/windows-sys-0.101" }
 zlib-rs = { path = "supply-chain/noop-crates/zlib-rs" }
 
 [profile.dev]
