@@ -172,10 +172,10 @@ mod tests {
     use crate::common::bus::Bus;
     use crate::common::bus::BusDeviceU24;
     use crate::common::clock::ClockInfo;
+    use crate::common::debug_events::noop_collector;
     use crate::common::uint::U16Ext;
     use crate::components::cartridge::Cartridge;
     use crate::components::cpu::MainBus;
-    use crate::debugger::Debugger;
 
     #[derive(Default)]
     struct RecordingDevice {
@@ -215,7 +215,7 @@ mod tests {
             &Cartridge::with_program(program),
             RecordingDevice::default(),
             RecordingDevice::default(),
-            Debugger::new(),
+            noop_collector(),
         )
     }
 

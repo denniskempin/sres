@@ -6,6 +6,7 @@ use intbits::Bits;
 use log::info;
 use log::trace;
 
+use super::MainBusEvent;
 use crate::common::address::Address;
 use crate::common::address::AddressU24;
 use crate::common::address::Wrap;
@@ -18,11 +19,11 @@ pub struct DmaController {
     dma_pending: u8,
     dma_active: bool,
     hdma_enabled: u8,
-    debug_event_collector: DebugEventCollectorRef<()>,
+    debug_event_collector: DebugEventCollectorRef<MainBusEvent>,
 }
 
 impl DmaController {
-    pub fn new(debug_event_collector: DebugEventCollectorRef<()>) -> Self {
+    pub fn new(debug_event_collector: DebugEventCollectorRef<MainBusEvent>) -> Self {
         Self {
             dma_channels: Default::default(),
             dma_pending: 0,

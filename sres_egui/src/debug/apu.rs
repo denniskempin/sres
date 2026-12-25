@@ -5,9 +5,10 @@ use egui::Color32;
 use egui::Context;
 use egui::Stroke;
 use egui::Ui;
-use sres_emulator::components::s_dsp::voice::AudioRingBuffer;
-use sres_emulator::components::s_dsp::voice::GainMode;
-use sres_emulator::components::s_dsp::voice::OUTX_BUFFER_SIZE;
+use sres_emulator::debugger::AudioRingBuffer;
+use sres_emulator::debugger::GainMode;
+use sres_emulator::debugger::SDspDebug;
+use sres_emulator::debugger::OUTX_BUFFER_SIZE;
 use sres_emulator::System;
 
 pub struct ApuDebugWindow {
@@ -54,12 +55,7 @@ impl ApuDebugWindow {
     }
 }
 
-fn voice_detail_widget(
-    ui: &mut Ui,
-    voice_id: usize,
-    dsp: &sres_emulator::components::s_dsp::SDspDebug,
-    ram: &[u8],
-) {
+fn voice_detail_widget(ui: &mut Ui, voice_id: usize, dsp: &SDspDebug, ram: &[u8]) {
     ui.group(|ui| {
         ui.set_width(200.0);
         ui.vertical(|ui| {
@@ -151,11 +147,7 @@ fn voice_detail_widget(
     });
 }
 
-fn global_dsp_state_widget(
-    ui: &mut Ui,
-    dsp: &sres_emulator::components::s_dsp::SDspDebug,
-    _ram: &[u8],
-) {
+fn global_dsp_state_widget(ui: &mut Ui, dsp: &SDspDebug, _ram: &[u8]) {
     ui.horizontal(|ui| {
         ui.label("Sample Directory:");
         ui.label(format!("${:04X}", dsp.sample_directory() as u16 * 0x100));
@@ -325,8 +317,8 @@ fn pitch_to_frequency(pitch: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use sres_emulator::components::s_dsp::voice::AudioRingBuffer;
-    use sres_emulator::components::s_dsp::voice::OUTX_BUFFER_SIZE;
+    use sres_emulator::debugger::AudioRingBuffer;
+    use sres_emulator::debugger::OUTX_BUFFER_SIZE;
 
     use super::*;
 

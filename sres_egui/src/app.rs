@@ -21,9 +21,9 @@ use egui::Sense;
 use egui::TextureHandle;
 use egui::TextureOptions;
 use egui::Ui;
-use sres_emulator::components::cartridge::Cartridge;
-use sres_emulator::components::ppu::Framebuffer;
-use sres_emulator::controller::StandardController;
+use sres_emulator::Cartridge;
+use sres_emulator::Framebuffer;
+use sres_emulator::StandardController;
 use sres_emulator::System;
 
 use crate::audio::AudioOutput;

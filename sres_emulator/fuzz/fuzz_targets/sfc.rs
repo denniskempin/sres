@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use sres_emulator::components::cartridge::Cartridge;
+use sres_emulator::Cartridge;
 
 fuzz_target!(|data: &[u8]| {
     // This will likely fail, but should never panic!

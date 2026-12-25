@@ -13,19 +13,31 @@ use std::sync::Mutex;
 
 use num_traits::PrimInt;
 
-use crate::apu::ApuBusEvent;
+pub use crate::apu::ApuBusEvent;
+pub use crate::apu::ApuDebug;
 use crate::common::address::AddressU24;
 use crate::common::debug_events::DebugErrorCollector;
 use crate::common::debug_events::DebugEventCollector;
 use crate::common::debug_events::DEBUG_EVENTS_ENABLED;
 use crate::common::unimplemented::UnimplementedBehavior;
 use crate::common::util::RingBuffer;
-use crate::components::cpu::CpuEvent;
-use crate::components::cpu::CpuState;
-use crate::components::cpu::NativeVectorTable;
-use crate::components::spc700::Spc700Event;
-use crate::components::spc700::Spc700State;
-use crate::main_bus::MainBusEvent;
+pub use crate::components::cpu::CpuEvent;
+pub use crate::components::cpu::CpuState;
+pub use crate::components::cpu::NativeVectorTable;
+pub use crate::components::ppu::BackgroundId;
+pub use crate::components::ppu::PpuDebug;
+pub use crate::components::ppu::VramRenderSelection;
+pub use crate::components::s_dsp::AudioRingBuffer;
+pub use crate::components::s_dsp::Flg;
+pub use crate::components::s_dsp::GainMode;
+pub use crate::components::s_dsp::SDspDebug;
+pub use crate::components::s_dsp::Voice;
+pub use crate::components::s_dsp::OUTX_BUFFER_SIZE;
+pub use crate::components::spc700::Spc700Event;
+pub use crate::components::spc700::Spc700State;
+pub use crate::main_bus::mmio_register_address;
+pub use crate::main_bus::mmio_register_name;
+pub use crate::main_bus::MainBusEvent;
 
 /// One logged CPU or SPC700 instruction step from the debugger trace buffer.
 #[derive(Clone, Debug, PartialEq)]
@@ -213,8 +225,8 @@ pub struct Debugger {
     pub log_points: Vec<EventFilter>,
     pub break_points: Vec<EventFilter>,
     pub log: RingBuffer<DebugEvent, LOG_BUFFER_SIZE>,
-    pub break_reason: Option<BreakReason>,
-    pub enabled: bool,
+    break_reason: Option<BreakReason>,
+    enabled: bool,
     unimplemented_counts: HashMap<UnimplementedBehavior, u64>,
 }
 

@@ -16,9 +16,9 @@ use cpal::Stream;
 use cpal::StreamConfig;
 use log::error;
 use log::info;
-use sres_emulator::apu::AudioBuffer;
-use sres_emulator::apu::APU_SAMPLE_RATE;
+use sres_emulator::AudioBuffer;
 use sres_emulator::System;
+use sres_emulator::APU_SAMPLE_RATE;
 
 const TARGET_BUFFER_SIZE: usize = 1024;
 

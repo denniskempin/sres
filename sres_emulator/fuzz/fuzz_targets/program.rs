@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use sres_emulator::components::cartridge::Cartridge;
+use sres_emulator::Cartridge;
 use sres_emulator::System;
 
 fuzz_target!(|data: &[u8]| {
@@ -17,6 +17,6 @@ fuzz_target!(|data: &[u8]| {
     system.force_headless();
     // This can fail in all kinds of ways, but it should never ever panic!
     for _ in 0..1000 {
-        system.cpu.step();
+        system.execute_one_instruction();
     }
 });

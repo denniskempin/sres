@@ -11,15 +11,15 @@ use sres_emulator::common::clock::ClockInfo;
 use sres_emulator::common::image::Image;
 use sres_emulator::common::image::Rgba32;
 use sres_emulator::common::logging;
-use sres_emulator::components::cartridge::Cartridge;
-use sres_emulator::components::ppu::BackgroundId;
-use sres_emulator::components::ppu::Framebuffer;
 use sres_emulator::components::ppu::Ppu;
-use sres_emulator::components::ppu::VramRenderSelection;
+use sres_emulator::debugger::BackgroundId;
 use sres_emulator::debugger::DebugEvent;
 use sres_emulator::debugger::EventFilter;
-use sres_emulator::main_bus::MainBusEvent;
+use sres_emulator::debugger::MainBusEvent;
+use sres_emulator::debugger::VramRenderSelection;
+use sres_emulator::Cartridge;
 use sres_emulator::ExecutionResult;
+use sres_emulator::Framebuffer;
 use sres_emulator::System;
 
 #[test]

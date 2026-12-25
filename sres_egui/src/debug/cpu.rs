@@ -13,7 +13,7 @@ use super::InternalLink;
 use crate::debug::DebugCommand;
 
 pub fn cpu_state_widget(ui: &mut Ui, emulator: &System) {
-    let trace = &emulator.cpu.debug().state();
+    let trace = &emulator.debug().cpu().state();
 
     ui.label(RichText::new("CPU").strong());
     ui.horizontal(|ui| {
@@ -36,7 +36,7 @@ pub fn disassembly_widget(ui: &mut Ui, emulator: &System, selected: &mut Interna
     for trace_line in emulator.debugger().cpu_trace().skip(100) {
         cpu_disassembly_line(ui, trace_line.instruction.clone(), false, selected);
     }
-    for (idx, meta) in emulator.cpu.debug().peek_next_operations(20).enumerate() {
+    for (idx, meta) in emulator.debug().cpu().peek_next_operations(20).enumerate() {
         cpu_disassembly_line(ui, meta, idx == 0, selected);
     }
 }

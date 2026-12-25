@@ -35,7 +35,7 @@ impl Oam {
             current_addr: OamAddr(0),
             latch: None,
             sprite_sizes: (SpriteSize::Size8x8, SpriteSize::Size16x16),
-            nametables: (AddressU15(0), AddressU15(0)),
+            nametables: (AddressU15::new(0), AddressU15::new(0)),
             main_enabled: false,
             sub_enabled: false,
             color_math_enabled: false,

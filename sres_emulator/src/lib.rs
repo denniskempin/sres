@@ -1,29 +1,37 @@
 //! `System` orchestration: `Cpu<MainBusImpl<Ppu, Apu>>`, `DebuggerRef`, and pending `Framebuffer`.
 //! `execute_*` runs `step()` and latches the framebuffer on vblank rise (`consume_vblank`).
-pub mod apu;
+mod apu;
 pub mod common;
+#[cfg(any(test, feature = "test_util"))]
 pub mod components;
+#[cfg(not(any(test, feature = "test_util")))]
+mod components;
 pub mod controller;
 pub mod debugger;
-pub mod main_bus;
+mod main_bus;
 
 use std::ops::Deref;
 use std::sync::MutexGuard;
 
-use components::ppu::Framebuffer;
-use components::ppu::PpuDebug;
+pub use apu::AudioBuffer;
+pub use apu::APU_SAMPLE_RATE;
+pub use components::cartridge::Cartridge;
+pub use components::ppu::Framebuffer;
+pub use controller::StandardController;
 pub use debugger::TraceStep;
 
 use crate::apu::Apu;
 use crate::apu::ApuDebug;
-use crate::apu::AudioBuffer;
+use crate::common::address::AddressU24;
+use crate::common::address::InstructionMeta;
+use crate::common::bus::Bus;
 use crate::common::clock::ClockInfo;
 use crate::common::debug_events::DebugEventCollectorRef;
-use crate::components::cartridge::Cartridge;
 use crate::components::cpu::Cpu;
 use crate::components::cpu::CpuState;
 use crate::components::cpu::MainBus;
 use crate::components::ppu::Ppu;
+use crate::components::ppu::PpuDebug;
 use crate::debugger::BreakReason;
 use crate::debugger::Debugger;
 use crate::debugger::DebuggerRef;
@@ -35,8 +43,6 @@ pub enum ExecutionResult {
     Halt,
     Break(BreakReason),
 }
-
-pub type CpuT = Cpu<MainBusImpl<Ppu, Apu>>;
 
 /// Iterates CPU and SPC700 trace steps in chronological order from the debugger log.
 /// When the log has no steps, runs one CPU instruction (see [`System::execute_one_instruction`]).
@@ -63,7 +69,7 @@ impl Iterator for TraceStepIter<'_> {
 }
 
 pub struct System {
-    pub cpu: Cpu<MainBusImpl<Ppu, Apu>>,
+    cpu: Cpu<MainBusImpl<Ppu, Apu>>,
     debugger: DebuggerRef,
     has_pending_video_frame: bool,
     pending_video_frame: Framebuffer,
@@ -82,8 +88,12 @@ impl System {
                 MainBusImpl::new(
                     cartridge,
                     Ppu::with_collector(DebugEventCollectorRef(debugger.clone())),
-                    Apu::new(debugger.clone()),
-                    debugger.clone(),
+                    Apu::new(
+                        DebugEventCollectorRef(debugger.clone()),
+                        DebugEventCollectorRef(debugger.clone()),
+                        DebugEventCollectorRef(debugger.clone()),
+                    ),
+                    DebugEventCollectorRef(debugger.clone()),
                 ),
                 DebugEventCollectorRef(debugger.clone()),
             ),
@@ -91,7 +101,7 @@ impl System {
         )
     }
 
-    pub fn with_cpu(cpu: Cpu<MainBusImpl<Ppu, Apu>>, debugger: DebuggerRef) -> Self {
+    pub(crate) fn with_cpu(cpu: Cpu<MainBusImpl<Ppu, Apu>>, debugger: DebuggerRef) -> Self {
         let mut system = System {
             cpu,
             debugger,
@@ -232,12 +242,15 @@ impl System {
         }
     }
 
+    /// Writes a byte directly to the main bus without advancing the clock.
+    #[cfg(any(test, feature = "test_util"))]
+    pub fn debug_write_u8(&mut self, addr: AddressU24, value: u8) {
+        self.cpu.bus.bus_write(addr, value);
+    }
+
     /// Exposes debug information for investigating the system state.
     pub fn debug(&self) -> SystemDebug<'_> {
-        SystemDebug {
-            ppu: &self.cpu.bus.ppu,
-            apu: &self.cpu.bus.apu,
-        }
+        SystemDebug { cpu: &self.cpu }
     }
 
     /// Exposes an interactive debugger to set break and log points.
@@ -246,18 +259,40 @@ impl System {
     }
 }
 
+pub struct SystemCpuDebug<'a>(&'a Cpu<MainBusImpl<Ppu, Apu>>);
+
+impl SystemCpuDebug<'_> {
+    pub fn state(&self) -> CpuState {
+        self.0.debug().state()
+    }
+
+    pub fn peek_next_operations(
+        &self,
+        count: usize,
+    ) -> impl Iterator<Item = InstructionMeta<AddressU24>> + '_ {
+        self.0.debug().peek_next_operations(count)
+    }
+}
+
 pub struct SystemDebug<'a> {
-    ppu: &'a Ppu,
-    apu: &'a Apu,
+    cpu: &'a Cpu<MainBusImpl<Ppu, Apu>>,
 }
 
 impl<'a> SystemDebug<'a> {
+    pub fn cpu(&'a self) -> SystemCpuDebug<'a> {
+        SystemCpuDebug(self.cpu)
+    }
+
+    pub fn peek_u8(&self, addr: AddressU24) -> Option<u8> {
+        self.cpu.bus.peek_u8(addr)
+    }
+
     pub fn ppu(&'a self) -> PpuDebug<'a> {
-        self.ppu.debug()
+        self.cpu.bus.ppu.debug()
     }
 
     pub fn apu(&'a self) -> ApuDebug<'a> {
-        self.apu.debug()
+        self.cpu.bus.apu.debug()
     }
 
     /// Yields [`TraceStep`] events logged for [`EventFilter::CpuStep`] and [`EventFilter::Spc700Step`],

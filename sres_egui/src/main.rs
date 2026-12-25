@@ -42,7 +42,7 @@ fn main() {
     use egui::vec2;
     use egui::ViewportBuilder;
     use sres_emulator::common::logging;
-    use sres_emulator::components::cartridge::Cartridge;
+    use sres_emulator::Cartridge;
 
     logging::init();
     let rom = parse_rom_arg();
