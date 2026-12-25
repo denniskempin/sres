@@ -94,6 +94,7 @@ Include a compact footer on agent-posted comments and plan documents using `$ANT
 ## Pointers
 
 - Root `AGENTS.md` — git from `origin/main`, delete head after merge, `(SRES-N)` commit links
+- [../fix-linear-issue/SKILL.md](../fix-linear-issue/SKILL.md) — end-to-end `/fix-linear-issue` workflow
 - [../code-review/SKILL.md](../code-review/SKILL.md) — PR/diff review
 - [../../rules/linear-sync.md](../../rules/linear-sync.md) — standing Linear sync invariants
 - [../../hooks.json](../../hooks.json) — `SessionStart` branch detector for `SRES-N`
