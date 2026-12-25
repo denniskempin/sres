@@ -15,7 +15,7 @@ run_fmt() {
 
 run_clippy() {
   banner "Clippy"
-  cargo clippy --workspace --lib --bins --tests --locked
+  cargo clippy --workspace --all-targets --locked
 }
 
 run_deny() {

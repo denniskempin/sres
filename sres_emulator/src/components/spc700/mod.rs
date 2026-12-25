@@ -65,8 +65,15 @@ impl<BusT: Spc700Bus> Spc700<BusT> {
 
     pub fn reset(&mut self) {
         self.pc = AddressU16(0xFFC0);
+        self.a = 0;
+        self.x = 0;
+        self.y = 0;
         self.sp = 0xef;
-        self.status.zero = true;
+        self.status = Spc700StatusFlags {
+            zero: true,
+            ..Spc700StatusFlags::default()
+        };
+        self.bus.reset();
     }
 
     /// Advance the SPC700 to the master clock boundary and return the SPC cycle exposed to the

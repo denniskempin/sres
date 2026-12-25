@@ -1,6 +1,6 @@
 # `sres_emulator/tests`
 
-Cargo integration tests for `sres_emulator`. Taxonomy and System-variant mapping live in root Testing Strategy.
+Cargo integration tests for `sres_emulator`. Test taxonomy lives in root Testing Strategy.
 
 ## Subdirectories
 
@@ -24,7 +24,7 @@ Cargo integration tests for `sres_emulator`. Taxonomy and System-variant mapping
 ## Integration
 
 - Invoked as a single crate integration-test binary `integration` (`integration/main.rs`) with modules `rom_tests`, `ppu_tests`, `apu_tests`.
-- Drivers load `Cartridge::with_sfc_file` into `System` or `SyncSystem`. Snapshot tests construct `Ppu` directly.
+- Drivers load `Cartridge::with_sfc_file` into `System`. Snapshot tests construct `Ppu` directly.
 - Trace compares `CpuState` strings from xz Mesen logs via `SystemDebug::cpu_step_iter`.
 - ROM-outcome asserts `cpu.bus.peek_range` or `peek_u8` after `halted()`.
 - WAV tests use `debug_until` / `execute_for_audio_samples` / `execute_frames` then `swap_audio_buffer`. `play_noise` does not.

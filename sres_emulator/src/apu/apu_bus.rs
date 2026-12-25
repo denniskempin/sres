@@ -52,11 +52,13 @@ impl ApuBus {
         debug_event_collector: DebugEventCollectorRef<ApuBusEvent>,
         dsp_collector: DebugEventCollectorRef<()>,
     ) -> Self {
+        let mut ram = [0; 0x10000];
+        ram[0x00F0] = 0x0A; // Hardware power-on value for $F0 TEST
         Self {
             debug_event_collector: debug_event_collector.clone(),
             spc_cycle: 6,
             master_clock: 0,
-            ram: [0; 0x10000],
+            ram,
             channel_in: [0; 4],
             channel_out: [0; 4],
             channel_out_pending: VecDeque::new(),
@@ -221,9 +223,17 @@ impl Bus<AddressU16> for ApuBus {
     }
 
     fn reset(&mut self) {
-        self.control = ApuControlRegister::default();
-        self.timers.reset();
+        self.spc_cycle = 6;
+        self.master_clock = 0;
+        self.ram[0x00F0] = 0x0A;
+        self.channel_in = [0; 4];
+        self.channel_out = [0; 4];
         self.channel_out_pending.clear();
+        self.timers.reset();
+        self.dsp_register_select = 0;
+        self.dsp_register_readonly = false;
+        self.dsp.reset();
+        self.control = ApuControlRegister::default();
     }
 }
 

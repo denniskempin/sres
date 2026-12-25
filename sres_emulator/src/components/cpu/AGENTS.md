@@ -30,7 +30,7 @@ W65C816 (65816) CPU core.
 
 ## Integration
 
-- `SystemImpl` owns `Cpu` (parent).
+- `System` owns `Cpu` (parent).
 - `MainBus` extends `Bus<AddressU24>` with `consume_nmi_interrupt`, `consume_timer_interrupt`, `interrupt_pending`, `clock_info`.
 - `CpuEvent::Step` / `Interrupt` go to `DebugEventCollectorRef`.
 

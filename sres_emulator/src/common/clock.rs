@@ -61,6 +61,10 @@ impl ClockInfo {
         self.v >= 225
     }
 
+    pub fn total_scanlines(&self) -> u64 {
+        self.f * 262 + self.v
+    }
+
     // Mesen increments the frame number at the start of vblank (v=225), which complicates the
     // logic to determine which master clock we are at.
     pub fn from_mesen_vhf(v: u64, h_counter: u64, f: u64) -> ClockInfo {

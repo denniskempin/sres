@@ -1,5 +1,5 @@
 //! Nightly `#[bench]` per-frame `execute_frames(1)` benches via `test::Bencher`.
-//! ROMs: `tests/rom_tests/krom_adc.sfc` (`SyncSystem` / `BatchedSystem` / `AsyncSystem` / headless) and `tests/ppu_tests/krom_blend_hicolor_3840.sfc` (`System` / headless).
+//! ROMs: `tests/rom_tests/krom_adc.sfc` and `tests/ppu_tests/krom_blend_hicolor_3840.sfc` (`System` and headless).
 #![feature(test)]
 
 extern crate test;
@@ -7,9 +7,6 @@ extern crate test;
 use std::path::PathBuf;
 
 use sres_emulator::components::cartridge::Cartridge;
-use sres_emulator::AsyncSystem;
-use sres_emulator::BatchedSystem;
-use sres_emulator::SyncSystem;
 use sres_emulator::System;
 use test::Bencher;
 
@@ -21,23 +18,8 @@ fn rom_path(relative: &str) -> PathBuf {
 }
 
 #[bench]
-fn krom_adc_frame_time_sync(b: &mut Bencher) {
-    let mut system =
-        SyncSystem::with_cartridge(&Cartridge::with_sfc_file(&rom_path(ADC_ROM)).unwrap());
-    b.iter(|| system.execute_frames(1));
-}
-
-#[bench]
-fn krom_adc_frame_time_batched(b: &mut Bencher) {
-    let mut system =
-        BatchedSystem::with_cartridge(&Cartridge::with_sfc_file(&rom_path(ADC_ROM)).unwrap());
-    b.iter(|| system.execute_frames(1));
-}
-
-#[bench]
-fn krom_adc_frame_time_async(b: &mut Bencher) {
-    let mut system =
-        AsyncSystem::with_cartridge(&Cartridge::with_sfc_file(&rom_path(ADC_ROM)).unwrap());
+fn krom_adc_frame_time(b: &mut Bencher) {
+    let mut system = System::with_cartridge(&Cartridge::with_sfc_file(&rom_path(ADC_ROM)).unwrap());
     b.iter(|| system.execute_frames(1));
 }
 

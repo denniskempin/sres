@@ -21,7 +21,7 @@ SPC700 + S-DSP orchestration: `Apu` drives `Spc700<ApuBus>` from the master cloc
 Catch-up matches Mesen2 `SpcClockSpeedAdjustment` (+40 Hz).
 
 1. `$F4–$F7` writes enqueue on `channel_out_pending` at the write-cycle SPC time. `promote_channel_out` runs after `catch_up_to_master_clock` inside `catch_up_and_promote_channel_out`. Atomic SPC `step` would otherwise expose the write up to one instruction early.
-2. `peek_apuio` does not call `promote_channel_out`, so it may lag a CPU `read()` while writes are pending. Batched `read()` flush before APUIO: `main_bus/devices.rs`.
+2. `peek_apuio` does not call `promote_channel_out`, so it may lag a CPU `read()` while writes are pending.
 3. Timer enable 0→1 resets interval and output; the base counter still advances while disabled (`ApuTimer::enable` / `update`).
 4. `$F1` `clear_apuio12` zeros `channel_in[0]`/`[1]` and `clear_apuio34` zeros `channel_in[2]`/`[3]`; `channel_out` is unchanged.
 5. `AudioBuffer` at `MAX_AUDIO_BUFFER_SIZE` (32000) is `clear()`ed and an error is logged (`update_clock`).
@@ -44,7 +44,7 @@ Register semantics: `docs/index.md`.
 - `Apu::update_clock` runs `catch_up_and_promote_channel_out`, then `generate_sample` at each `CYCLES_PER_SAMPLE` boundary.
 - CPUIO out-port deferral lives in `ApuBus` + `Apu`, not in `components/spc700`.
 - `SDsp` lives in `components/s_dsp`; `ApuBus` owns the instance. `generate_sample` passes `&ram`.
-- `SystemImpl::swap_audio_buffer` (root) calls `Apu::swap_audio_buffer`.
+- `System::swap_audio_buffer` (root) calls `Apu::swap_audio_buffer`.
 
 ## Gaps
 

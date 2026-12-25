@@ -46,6 +46,24 @@ impl SDsp {
         }
     }
 
+    pub fn reset(&mut self) {
+        self.raw = [0; 128];
+        self.voices = [
+            Voice::default(),
+            Voice::default(),
+            Voice::default(),
+            Voice::default(),
+            Voice::default(),
+            Voice::default(),
+            Voice::default(),
+            Voice::default(),
+        ];
+        self.dir = 0;
+        self.flg = Flg::default();
+        self.noise_generator = NoiseGenerator::new();
+        self.global_counter = 0;
+    }
+
     pub fn read_register(&self, reg: u8) -> u8 {
         // DSPADDR selects with bits 0–6 (128 registers). Values ≥128 must not
         // decode as a named register via nibble matching.
@@ -211,8 +229,15 @@ impl SDspDebug<'_> {
 // ||+------- Echo disable (E)
 // |+-------- Mute all (M)
 // +--------- Soft reset (R)
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flg(pub u8);
+
+impl Default for Flg {
+    fn default() -> Self {
+        // Hardware power-on/reset sets soft reset (bit 7), mute (bit 6), and echo disable (bit 5).
+        Self(0xE0)
+    }
+}
 
 impl Flg {
     /// Bit 7: Soft reset (R)

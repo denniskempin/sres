@@ -121,6 +121,7 @@ impl Apu {
     fn reset(&mut self) {
         self.last_sample_cycle = 0;
         self.sample_buffer.clear();
+        self.spc700.reset();
     }
 }
 
