@@ -46,16 +46,18 @@ pub struct MainBusImpl<PpuT: BusDeviceU24, ApuT: BusDeviceU24> {
     debug_event_collector: DebugEventCollectorRef<MainBusEvent>,
 }
 
+pub const ROM_SIZE: usize = 0x40_0000;
+pub const WRAM_SIZE: usize = 0x2_0000;
+
 impl<PpuT: BusDeviceU24, ApuT: BusDeviceU24> MainBusImpl<PpuT, ApuT> {
     pub fn new(cartridge: &Cartridge, ppu: PpuT, apu: ApuT, debugger: DebuggerRef) -> Self {
-        let mut rom = vec![0; 0x4000000];
-        for (i, byte) in cartridge.rom.iter().enumerate() {
-            rom[i] = *byte;
-        }
+        let mut rom = vec![0; ROM_SIZE];
+        let copy_len = cartridge.rom.len().min(ROM_SIZE);
+        rom[..copy_len].copy_from_slice(&cartridge.rom[..copy_len]);
 
         Self {
             clock: Clock::default(),
-            wram: vec![0; 0x4000000],
+            wram: vec![0; WRAM_SIZE],
             sram: cartridge.sram.clone(),
             rom,
             clock_speed: 8,
@@ -568,5 +570,51 @@ mod tests {
             hirom_memory_map(0x3FFFFF.into()),
             MemoryBlock::Rom(0x3FFFFF)
         );
+    }
+
+    #[test]
+    fn memory_maps_stay_within_rom_and_wram_bounds() {
+        for map in [lorom_memory_map, hirom_memory_map] {
+            for bank in 0..=0xFFu8 {
+                for offset in [
+                    0x0000u16, 0x1FFF, 0x2000, 0x5FFF, 0x6000, 0x7FFF, 0x8000, 0xFFFF,
+                ] {
+                    match map(AddressU24::new(bank, offset)) {
+                        MemoryBlock::Ram(idx) => {
+                            assert!(
+                                idx < WRAM_SIZE,
+                                "RAM OOB at ${bank:02X}{offset:04X}: {idx:#X}"
+                            )
+                        }
+                        MemoryBlock::Rom(idx) => {
+                            assert!(
+                                idx < ROM_SIZE,
+                                "ROM OOB at ${bank:02X}{offset:04X}: {idx:#X}"
+                            )
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn main_bus_sizes_and_clamps_oversized_rom() {
+        use crate::components::ppu::Ppu;
+        use crate::debugger::Debugger;
+
+        let mut oversized_rom = vec![0xAA; ROM_SIZE + 0x1000];
+        oversized_rom[0] = 0x11;
+        oversized_rom[ROM_SIZE - 1] = 0x22;
+        oversized_rom[ROM_SIZE] = 0xFF;
+
+        let cartridge = Cartridge::with_program(&oversized_rom);
+        let bus = MainBusImpl::new(&cartridge, Ppu::new(), Ppu::new(), Debugger::new());
+
+        assert_eq!(bus.rom.len(), ROM_SIZE);
+        assert_eq!(bus.wram.len(), WRAM_SIZE);
+        assert_eq!(bus.rom[0], 0x11);
+        assert_eq!(bus.rom[ROM_SIZE - 1], 0x22);
     }
 }

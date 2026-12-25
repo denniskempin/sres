@@ -15,11 +15,13 @@ pub struct Vram {
     increment_amount: u16,
 }
 
+pub const VRAM_SIZE: usize = 0x8000;
+
 impl Vram {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         Self {
-            memory: vec![0; 0x20000],
+            memory: vec![0; VRAM_SIZE],
             current_addr: AddressU15(0),
             read_latch: false,
             increment_mode: false,
@@ -130,6 +132,27 @@ impl std::ops::Index<AddressU15> for Vram {
     type Output = u16;
 
     fn index(&self, index: AddressU15) -> &Self::Output {
-        &self.memory[usize::from(index)]
+        &self.memory[usize::from(index) & 0x7FFF]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vram_size_and_bit15_masking() {
+        let mut vram = Vram::new();
+        assert_eq!(vram.memory.len(), VRAM_SIZE);
+
+        vram.write_vmain(0x80);
+        vram.write_vmaddl(0xFF);
+        vram.write_vmaddh(0xFF);
+        vram.write_vmdatal(0x34);
+        vram.write_vmdatah(0x12);
+
+        assert_eq!(vram[AddressU15(0x7FFF)], 0x1234);
+        assert_eq!(vram[AddressU15(0xFFFF)], 0x1234);
+        assert_eq!(vram[AddressU15(0x8000)], vram[AddressU15(0x0000)]);
     }
 }

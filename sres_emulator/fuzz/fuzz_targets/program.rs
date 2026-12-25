@@ -1,5 +1,5 @@
 //! libfuzzer bin `program`: build headless `System` from `Cartridge::with_program` and step `Cpu`.
-//! Caps execution at 1000 `cpu.step()` calls and skips inputs larger than `0x4000000`.
+//! Caps execution at 1000 `cpu.step()` calls and skips inputs larger than `0x400000`.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -7,7 +7,7 @@ use sres_emulator::components::cartridge::Cartridge;
 use sres_emulator::System;
 
 fuzz_target!(|data: &[u8]| {
-    if data.len() > 0x4000000 {
+    if data.len() > 0x400000 {
         return;
     }
     // Load a random program into the emulator.

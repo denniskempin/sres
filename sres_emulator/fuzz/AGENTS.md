@@ -12,7 +12,7 @@ Isolated `cargo-fuzz` crate `sres_emulator-fuzz`. libfuzzer bins feed arbitrary 
 
 1. This crate sets `[workspace] members = ["."]` and is absent from the root workspace `members` list. `cargo test --workspace` and `cargo clippy --workspace` from the repo root never build it.
 2. `[profile.release] debug = 1` keeps line info for crash backtraces.
-3. `program` returns early when `data.len() > 0x4000000` (`MainBusImpl` ROM buffer limit), sets `cartridge.sram` to `0x70000` bytes (covers LoRom `$70..=$7D`), calls `force_headless()`, and runs `system.cpu.step()` 1000 times.
+3. `program` returns early when `data.len() > 0x400000` (`MainBusImpl` ROM buffer limit), sets `cartridge.sram` to `0x70000` bytes (covers LoRom `$70..=$7D`), calls `force_headless()`, and runs `system.cpu.step()` 1000 times.
 4. `sfc` calls `Cartridge::with_sfc_data(data, None)` and discards the `Result`; a parse `Err` is a successful fuzzer iteration.
 5. `corpus/`, `artifacts/`, `coverage/`, and `target/` are gitignored. Crash reproducers stay local.
 

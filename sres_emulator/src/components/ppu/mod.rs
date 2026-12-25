@@ -636,7 +636,8 @@ impl Ppu {
     /// ++++-++--- Tilemap VRAM address (word address = AAAAAA << 10)
     fn write_bgnsc(&mut self, addr: AddressU24, value: u8) {
         let bg_id = (addr.offset - 0x2107) as usize;
-        self.state.backgrounds[bg_id].tilemap_addr = AddressU15((value.bits(2..=7) as u16) << 10);
+        self.state.backgrounds[bg_id].tilemap_addr =
+            AddressU15::from((value.bits(2..=7) as u16) << 10);
         self.state.backgrounds[bg_id].tilemap_size = match value.bits(0..=1) {
             0 => TilemapSize::Size32x32,
             1 => TilemapSize::Size64x32,
@@ -654,8 +655,10 @@ impl Ppu {
     /// |||| ++++- BG1 CHR word base address (word address = AAAA << 12)
     /// ++++------ BG2 CHR word base address (word address = BBBB << 12)
     fn write_bg12nba(&mut self, value: u8) {
-        self.state.backgrounds[0].tileset_addr = AddressU15((value.low_nibble() as u16) << 12);
-        self.state.backgrounds[1].tileset_addr = AddressU15((value.high_nibble() as u16) << 12);
+        self.state.backgrounds[0].tileset_addr =
+            AddressU15::from((value.low_nibble() as u16) << 12);
+        self.state.backgrounds[1].tileset_addr =
+            AddressU15::from((value.high_nibble() as u16) << 12);
     }
 
     /// Register 210C: BG34NBA - Tileset base address for BG3 and BG4
@@ -666,8 +669,10 @@ impl Ppu {
     /// |||| ++++- BG3 CHR word base address (word address = CCCC << 12)
     /// ++++------ BG4 CHR word base address (word address = DDDD << 12)
     fn write_bg34nba(&mut self, value: u8) {
-        self.state.backgrounds[2].tileset_addr = AddressU15((value.low_nibble() as u16) << 12);
-        self.state.backgrounds[3].tileset_addr = AddressU15((value.high_nibble() as u16) << 12);
+        self.state.backgrounds[2].tileset_addr =
+            AddressU15::from((value.low_nibble() as u16) << 12);
+        self.state.backgrounds[3].tileset_addr =
+            AddressU15::from((value.high_nibble() as u16) << 12);
     }
 
     /// Register 210D, 210F, 2111, 2113: BGNHOFS - Background N horizontal scroll
@@ -1345,5 +1350,24 @@ mod tests {
         assert_eq!(ppu.peek(addr), None);
         assert_eq!(ppu.read(addr), 0);
         ppu.write(addr, 0xFF);
+    }
+
+    #[test]
+    fn bg_vram_base_registers_mask_bit15_and_render_without_panic() {
+        let mut ppu = Ppu::new();
+        // Enable BG1..BG4 in Mode 0 with max tilemap/tileset addresses (bit 15 set in raw shifts).
+        ppu.write(AddressU24::new(0, 0x2105), 0x00);
+        for offset in 0x2107..=0x210A {
+            ppu.write(AddressU24::new(0, offset), 0xFF);
+        }
+        ppu.write(AddressU24::new(0, 0x210B), 0xFF);
+        ppu.write(AddressU24::new(0, 0x210C), 0xFF);
+        ppu.write(AddressU24::new(0, 0x212C), 0x0F);
+
+        for bg in &ppu.state.backgrounds {
+            assert!(bg.tilemap_addr.0 <= 0x7FFF);
+            assert!(bg.tileset_addr.0 <= 0x7FFF);
+        }
+        ppu.draw_scanline(0);
     }
 }

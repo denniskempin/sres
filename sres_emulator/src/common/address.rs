@@ -235,7 +235,7 @@ impl From<u32> for AddressU15 {
 
 impl From<AddressU15> for usize {
     fn from(value: AddressU15) -> Self {
-        value.0 as usize
+        (value.0 & 0x7FFF) as usize
     }
 }
 
@@ -252,4 +252,17 @@ pub struct InstructionMeta<AddressT: Address> {
     pub operation: String,
     pub operand_str: Option<String>,
     pub effective_addr: Option<AddressT>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn address_u15_masks_bit_15() {
+        assert_eq!(AddressU15::from(0xFFFFu16).0, 0x7FFF);
+        assert_eq!(AddressU15::from(0x8000u16).0, 0x0000);
+        assert_eq!(usize::from(AddressU15(0xFFFF)), 0x7FFF);
+        assert_eq!(usize::from(AddressU15(0x8000)), 0x0000);
+    }
 }

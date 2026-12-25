@@ -81,7 +81,7 @@ impl Oam {
     ///             6: 16x32 and 32x64
     ///             7: 16x32 and 32x32
     pub fn write_objsel(&mut self, value: u8) {
-        self.nametables.0 = AddressU15((value.bits(0..=1) as u16) << 13);
+        self.nametables.0 = AddressU15::from((value.bits(0..=1) as u16) << 13);
         self.nametables.1 = self.nametables.0 + ((value.bits(3..=4) as u16 + 1) << 12);
         use SpriteSize::*;
         self.sprite_sizes = match value.bits(5..=7) {
