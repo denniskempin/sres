@@ -1,5 +1,5 @@
 //! `Debugger` breakpoints, log points, unimplemented hit counts, and a 16384-event `DebugEvent` ring.
-//! `enable()`/`disable()` are the only writers of process-wide `DEBUG_EVENTS_ENABLED`.
+//! Maintains a per-instance `Arc<AtomicU32>` event-interest bitmask synced whenever enabled state or filters change.
 //! `CpuMemoryWrite`/`Read` ranges with `end <= 0x10000` also match the offset on banks `$00–$3F` and `$80–$BF`.
 
 use std::collections::HashMap;
@@ -7,6 +7,7 @@ use std::fmt::Display;
 use std::fmt::UpperHex;
 use std::ops::Range;
 use std::str::FromStr;
+use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -16,9 +17,10 @@ use num_traits::PrimInt;
 pub use crate::apu::ApuBusEvent;
 pub use crate::apu::ApuDebug;
 use crate::common::address::AddressU24;
+use crate::common::debug_events::event_mask;
 use crate::common::debug_events::DebugErrorCollector;
 use crate::common::debug_events::DebugEventCollector;
-use crate::common::debug_events::DEBUG_EVENTS_ENABLED;
+use crate::common::debug_events::DebugEventCollectorRef;
 use crate::common::unimplemented::UnimplementedBehavior;
 use crate::common::util::RingBuffer;
 pub use crate::components::cpu::CpuEvent;
@@ -93,6 +95,21 @@ fn cpu_memory_in_range(addr: AddressU24, range: &Range<u32>) -> bool {
 }
 
 impl EventFilter {
+    pub fn interest_mask(&self) -> u32 {
+        use EventFilter::*;
+        match self {
+            CpuStep | CpuProgramCounter(_) | CpuInstruction(_) => event_mask::CPU_STEP,
+            Interrupt(_) => event_mask::CPU_INTERRUPT,
+            CpuMemoryRead(_) => event_mask::MAIN_BUS_READ,
+            CpuMemoryWrite(_) => event_mask::MAIN_BUS_WRITE,
+            Spc700Step | Spc700ProgramCounter(_) => event_mask::SPC700_STEP,
+            Spc700MemoryRead(_) => event_mask::APU_BUS_READ,
+            Spc700MemoryWrite(_) => event_mask::APU_BUS_WRITE,
+            ExecutionError => event_mask::ERROR,
+            Unimplemented => event_mask::UNIMPLEMENTED,
+        }
+    }
+
     pub fn matches(&self, event: &DebugEvent) -> bool {
         use DebugEvent::*;
         use EventFilter::*;
@@ -222,11 +239,12 @@ pub type DebuggerRef = Arc<Mutex<Debugger>>;
 pub const LOG_BUFFER_SIZE: usize = 16384;
 
 pub struct Debugger {
-    pub log_points: Vec<EventFilter>,
-    pub break_points: Vec<EventFilter>,
+    log_points: Vec<EventFilter>,
+    break_points: Vec<EventFilter>,
     pub log: RingBuffer<DebugEvent, LOG_BUFFER_SIZE>,
     break_reason: Option<BreakReason>,
     enabled: bool,
+    interest: Arc<AtomicU32>,
     unimplemented_counts: HashMap<UnimplementedBehavior, u64>,
 }
 
@@ -238,22 +256,68 @@ impl Debugger {
             log: RingBuffer::default(),
             break_reason: None,
             enabled: false,
+            interest: Arc::new(AtomicU32::new(event_mask::NONE)),
             unimplemented_counts: HashMap::new(),
         }))
+    }
+
+    pub fn collector<EventT: 'static>(debugger: &DebuggerRef) -> DebugEventCollectorRef<EventT>
+    where
+        Debugger: DebugEventCollector<EventT>,
+    {
+        let interest = debugger.lock().unwrap().interest.clone();
+        DebugEventCollectorRef::new(debugger.clone(), interest)
     }
 
     pub fn enabled(&self) -> bool {
         self.enabled
     }
 
+    pub fn interest_mask(&self) -> u32 {
+        self.interest.load(Ordering::Relaxed)
+    }
+
+    fn sync_interest(&self) {
+        let mask = if !self.enabled {
+            event_mask::NONE
+        } else {
+            let mut mask = event_mask::UNIMPLEMENTED;
+            for filter in self.break_points.iter().chain(self.log_points.iter()) {
+                mask |= filter.interest_mask();
+            }
+            mask
+        };
+        self.interest.store(mask, Ordering::Relaxed);
+    }
+
     pub fn enable(&mut self) {
         self.enabled = true;
-        DEBUG_EVENTS_ENABLED.store(true, Ordering::Relaxed);
+        self.sync_interest();
     }
 
     pub fn disable(&mut self) {
         self.enabled = false;
-        DEBUG_EVENTS_ENABLED.store(false, Ordering::Relaxed);
+        self.sync_interest();
+    }
+
+    pub fn break_points(&self) -> &[EventFilter] {
+        &self.break_points
+    }
+
+    pub fn with_break_points_mut<R>(&mut self, f: impl FnOnce(&mut Vec<EventFilter>) -> R) -> R {
+        let result = f(&mut self.break_points);
+        self.sync_interest();
+        result
+    }
+
+    pub fn log_points(&self) -> &[EventFilter] {
+        &self.log_points
+    }
+
+    pub fn with_log_points_mut<R>(&mut self, f: impl FnOnce(&mut Vec<EventFilter>) -> R) -> R {
+        let result = f(&mut self.log_points);
+        self.sync_interest();
+        result
     }
 
     /// Frontend facing API
@@ -318,11 +382,13 @@ impl Debugger {
     pub fn add_break_point(&mut self, trigger: EventFilter) {
         if !self.has_break_point(&trigger) {
             self.break_points.push(trigger);
+            self.sync_interest();
         }
     }
 
     pub fn remove_break_point(&mut self, trigger: &EventFilter) {
-        self.break_points.retain(|t| t != trigger)
+        self.break_points.retain(|t| t != trigger);
+        self.sync_interest();
     }
 
     pub fn toggle_break_point(&mut self, trigger: EventFilter) {
@@ -340,15 +406,18 @@ impl Debugger {
     pub fn add_log_point(&mut self, trigger: EventFilter) {
         if !self.has_log_point(&trigger) {
             self.log_points.push(trigger);
+            self.sync_interest();
         }
     }
 
     pub fn clear_log_points(&mut self) {
         self.log_points.clear();
+        self.sync_interest();
     }
 
     pub fn remove_log_point(&mut self, trigger: &EventFilter) {
-        self.log_points.retain(|t| t != trigger)
+        self.log_points.retain(|t| t != trigger);
+        self.sync_interest();
     }
 
     pub fn toggle_log_point(&mut self, trigger: EventFilter) {
@@ -599,10 +668,8 @@ mod test {
 
     #[test]
     fn unimplemented_gated_by_debug_events_enabled() {
-        use crate::common::debug_events::DebugEventCollectorRef;
-
         let debugger = Debugger::new();
-        let collector: DebugEventCollectorRef<()> = DebugEventCollectorRef(debugger.clone());
+        let collector: DebugEventCollectorRef<()> = Debugger::collector(&debugger);
         collector.on_unimplemented(UnimplementedBehavior::SerialJoypadRead);
         assert!(debugger.lock().unwrap().unimplemented_hits().is_empty());
 
@@ -636,12 +703,11 @@ mod test {
     #[test]
     fn ppu_named_hits_and_stat77_peek_silent() {
         use crate::common::bus::BusDeviceU24;
-        use crate::common::debug_events::DebugEventCollectorRef;
         use crate::components::ppu::Ppu;
 
         let debugger = Debugger::new();
         debugger.lock().unwrap().enable();
-        let mut ppu = Ppu::with_collector(DebugEventCollectorRef(debugger.clone()));
+        let mut ppu = Ppu::with_collector(Debugger::collector(&debugger));
         ppu.write(AddressU24::new(0, 0x2105), 4);
         let _ = ppu.peek(AddressU24::new(0, 0x213E));
         {
@@ -708,7 +774,6 @@ mod test {
     #[test]
     fn ppu_unknown_offset_is_error_not_unimplemented() {
         use crate::common::bus::BusDeviceU24;
-        use crate::common::debug_events::DebugEventCollectorRef;
         use crate::components::ppu::Ppu;
 
         let debugger = Debugger::new();
@@ -717,7 +782,7 @@ mod test {
             .lock()
             .unwrap()
             .add_log_point(EventFilter::ExecutionError);
-        let mut ppu = Ppu::with_collector(DebugEventCollectorRef(debugger.clone()));
+        let mut ppu = Ppu::with_collector(Debugger::collector(&debugger));
 
         for offset in 0x2100..=0x2133 {
             let _ = ppu.read(AddressU24::new(0, offset));
@@ -755,7 +820,6 @@ mod test {
 
     #[test]
     fn dsp_unused_is_not_unknown_or_unimplemented() {
-        use crate::common::debug_events::DebugEventCollectorRef;
         use crate::components::s_dsp::SDsp;
 
         let debugger = Debugger::new();
@@ -764,7 +828,7 @@ mod test {
             .lock()
             .unwrap()
             .add_log_point(EventFilter::ExecutionError);
-        let mut s_dsp = SDsp::new(DebugEventCollectorRef(debugger.clone()));
+        let mut s_dsp = SDsp::new(Debugger::collector(&debugger));
 
         s_dsp.write_register(0x1D, 0xAB);
         s_dsp.write_register(0x0A, 0xCD);
@@ -817,5 +881,109 @@ mod test {
             );
         }
         debugger.lock().unwrap().disable();
+    }
+
+    #[test]
+    fn per_instance_debuggers_are_isolated() {
+        let dbg_a = Debugger::new();
+        let dbg_b = Debugger::new();
+        let col_a: DebugEventCollectorRef<()> = Debugger::collector(&dbg_a);
+        let col_b: DebugEventCollectorRef<()> = Debugger::collector(&dbg_b);
+
+        dbg_a.lock().unwrap().enable();
+        assert_eq!(
+            dbg_a.lock().unwrap().interest_mask(),
+            event_mask::UNIMPLEMENTED
+        );
+        assert_eq!(dbg_b.lock().unwrap().interest_mask(), event_mask::NONE);
+
+        col_a.on_unimplemented(UnimplementedBehavior::Wrio);
+        col_b.on_unimplemented(UnimplementedBehavior::Wrio);
+        assert_eq!(
+            dbg_a.lock().unwrap().unimplemented_hits(),
+            vec![(UnimplementedBehavior::Wrio, 1)]
+        );
+        assert!(dbg_b.lock().unwrap().unimplemented_hits().is_empty());
+
+        // Enabling and then disabling B must not affect A.
+        dbg_b.lock().unwrap().enable();
+        dbg_b.lock().unwrap().disable();
+        col_a.on_unimplemented(UnimplementedBehavior::Wrio);
+        assert_eq!(
+            dbg_a.lock().unwrap().unimplemented_hits(),
+            vec![(UnimplementedBehavior::Wrio, 2)]
+        );
+    }
+
+    #[test]
+    fn bitmask_skips_lazy_event_construction_for_inactive_categories() {
+        use std::sync::atomic::AtomicUsize;
+
+        let dbg = Debugger::new();
+        let col: DebugEventCollectorRef<CpuEvent> = Debugger::collector(&dbg);
+        let calls = AtomicUsize::new(0);
+
+        // Disabled: closure must not run.
+        col.on_event_with(event_mask::CPU_STEP, || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            CpuEvent::Step(CpuState::default())
+        });
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        // Enabled with only unrelated filter (ExecutionError): CPU_STEP closure still must not run.
+        {
+            let mut d = dbg.lock().unwrap();
+            d.enable();
+            d.add_log_point(EventFilter::ExecutionError);
+            assert_eq!(
+                d.interest_mask(),
+                event_mask::UNIMPLEMENTED | event_mask::ERROR
+            );
+        }
+        col.on_event_with(event_mask::CPU_STEP, || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            CpuEvent::Step(CpuState::default())
+        });
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        // Adding a CpuStep log point activates CPU_STEP and invokes the closure.
+        dbg.lock().unwrap().add_log_point(EventFilter::CpuStep);
+        col.on_event_with(event_mask::CPU_STEP, || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            CpuEvent::Step(CpuState::default())
+        });
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn with_mut_helpers_sync_interest_mask() {
+        let dbg = Debugger::new();
+        let mut d = dbg.lock().unwrap();
+        d.enable();
+        assert_eq!(d.interest_mask(), event_mask::UNIMPLEMENTED);
+
+        d.with_break_points_mut(|bp| {
+            bp.push(EventFilter::CpuMemoryWrite(0x2100..0x2140));
+        });
+        assert_eq!(
+            d.interest_mask(),
+            event_mask::UNIMPLEMENTED | event_mask::MAIN_BUS_WRITE
+        );
+
+        d.with_log_points_mut(|lp| {
+            lp.push(EventFilter::Spc700Step);
+        });
+        assert_eq!(
+            d.interest_mask(),
+            event_mask::UNIMPLEMENTED | event_mask::MAIN_BUS_WRITE | event_mask::SPC700_STEP
+        );
+
+        // Clearing filters drops back to UNIMPLEMENTED when enabled, and NONE when disabled.
+        d.with_break_points_mut(|bp| bp.clear());
+        d.with_log_points_mut(|lp| lp.clear());
+        assert_eq!(d.interest_mask(), event_mask::UNIMPLEMENTED);
+
+        d.disable();
+        assert_eq!(d.interest_mask(), event_mask::NONE);
     }
 }

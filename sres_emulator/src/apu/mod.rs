@@ -269,4 +269,95 @@ mod tests {
         assert_ne!(batched_samples[3], 0);
         assert_eq!(batched_samples, stepped_samples);
     }
+
+    #[test]
+    fn sub_sample_and_exact_sample_boundaries() {
+        use crate::components::spc700::Spc700Bus;
+
+        let mut apu = Apu::new(noop_collector(), noop_collector(), noop_collector());
+        let initial_spc_cycle = apu.spc700.bus.spc_cycle();
+
+        // Advance just shy of one sample: SPC catches up, no sample emitted.
+        apu.update_clock(ClockInfo::from_master_clock(CYCLES_PER_SAMPLE - 1));
+        assert_eq!(apu.sample_buffer_size(), 0);
+        assert!(apu.spc700.bus.spc_cycle() > initial_spc_cycle);
+
+        // Reaching exact sample boundary emits 1 sample.
+        apu.update_clock(ClockInfo::from_master_clock(CYCLES_PER_SAMPLE));
+        assert_eq!(apu.sample_buffer_size(), 1);
+    }
+
+    #[test]
+    fn audio_buffer_overflow_clears_and_keeps_new_sample() {
+        let mut apu = Apu::new(noop_collector(), noop_collector(), noop_collector());
+        for i in 0..MAX_AUDIO_BUFFER_SIZE {
+            apu.sample_buffer.push_sample(i as i16);
+        }
+        assert_eq!(apu.sample_buffer_size(), MAX_AUDIO_BUFFER_SIZE);
+
+        apu.update_clock(ClockInfo::from_master_clock(CYCLES_PER_SAMPLE));
+        assert_eq!(apu.sample_buffer_size(), 1);
+    }
+
+    #[test]
+    fn cpuio_write_is_deferred_until_update_clock_promotes() {
+        let mut apu = Apu::new(noop_collector(), noop_collector(), noop_collector());
+        apu.spc700.bus.control.0 = 0x00;
+
+        // CPU writes to $2140..$2143 land in channel_in immediately (and mirror across $2140..$217F).
+        apu.write(AddressU24::new(0, 0x2140), 0x11);
+        apu.write(AddressU24::new(0, 0x2145), 0x22); // mirrors port 1
+        assert_eq!(apu.spc700.bus.channel_in[0], 0x11);
+        assert_eq!(apu.spc700.bus.channel_in[1], 0x22);
+
+        // Program at $FFC0: MOV $F4, #$AA; BRA -2
+        apu.spc700.bus.ram[0xFFC0..0xFFC5].copy_from_slice(&[0x8F, 0xAA, 0xF4, 0x2F, 0xFE]);
+
+        // Direct SPC step buffers the $F4 write without promoting channel_out yet.
+        apu.spc700.step();
+        assert_eq!(apu.peek(AddressU24::new(0, 0x2140)), Some(0x00));
+        assert_eq!(apu.read(AddressU24::new(0, 0x2140)), 0x00);
+
+        // Advancing master clock via update_clock promotes the deferred write.
+        apu.update_clock(ClockInfo::from_master_clock(200));
+        assert_eq!(apu.peek(AddressU24::new(0, 0x2140)), Some(0xAA));
+        assert_eq!(apu.read(AddressU24::new(0, 0x2140)), 0xAA);
+    }
+
+    #[test]
+    fn reset_clears_sample_buffer_and_clock() {
+        let mut apu = Apu::new(noop_collector(), noop_collector(), noop_collector());
+        apu.update_clock(ClockInfo::from_master_clock(CYCLES_PER_SAMPLE * 3));
+        assert_eq!(apu.sample_buffer_size(), 3);
+
+        apu.reset();
+        assert_eq!(apu.sample_buffer_size(), 0);
+        assert_eq!(apu.last_sample_cycle, 0);
+
+        apu.update_clock(ClockInfo::from_master_clock(CYCLES_PER_SAMPLE));
+        assert_eq!(apu.sample_buffer_size(), 1);
+    }
+
+    #[test]
+    fn audio_buffer_operations() {
+        let mut a = AudioBuffer::new();
+        assert!(a.is_empty());
+        assert_eq!(a.len(), 0);
+
+        a.push_sample(10);
+        a.push_sample(-20);
+        assert!(!a.is_empty());
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0], 10);
+        assert_eq!(a[1], -20);
+        assert_eq!(a.iter().copied().collect::<Vec<_>>(), vec![10, -20]);
+
+        let mut b = AudioBuffer::new();
+        b.push_sample(99);
+        a.swap(&mut b);
+        assert_eq!(a.into_vec(), vec![99]);
+
+        b.clear();
+        assert!(b.is_empty());
+    }
 }

@@ -21,6 +21,7 @@ use crate::common::address::AddressU24;
 use crate::common::address::Wrap;
 use crate::common::bus::Bus;
 use crate::common::clock::ClockInfo;
+use crate::common::debug_events::event_mask;
 use crate::common::debug_events::DebugEventCollectorRef;
 use crate::common::uint::UInt;
 use crate::common::uint::UIntSize;
@@ -122,7 +123,9 @@ impl<BusT: MainBus> Cpu<BusT> {
 
         let opcode = self.bus.cycle_read_u8(self.pc);
         self.debug_event_collector
-            .on_event(CpuEvent::Step(self.debug().state()));
+            .on_event_with(event_mask::CPU_STEP, || {
+                CpuEvent::Step(self.debug().state())
+            });
         if log::log_enabled!(target: "cpu_step", log::Level::Info) {
             info!(target: "cpu_step", "{}", self.debug().state());
         }
@@ -165,7 +168,7 @@ impl<BusT: MainBus> Cpu<BusT> {
             self.debug_event_collector.on_unimplemented(behavior);
         }
         self.debug_event_collector
-            .on_event(CpuEvent::Interrupt(handler));
+            .on_event(event_mask::CPU_INTERRUPT, CpuEvent::Interrupt(handler));
         self.stack_push_u24(u32::from(self.pc));
         self.stack_push_u8(u8::from(self.status));
         self.status.irq_disable = true;

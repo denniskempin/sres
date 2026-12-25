@@ -555,4 +555,93 @@ mod test {
         assert_eq!(Gain(0xE2).mode(), GainMode::BentIncrease(0x02));
         assert_eq!(Gain(0xFF).mode(), GainMode::BentIncrease(0x1F));
     }
+
+    #[test]
+    fn adsr_envelope_transitions_attack_decay_sustain_release() {
+        let mut env = DspEnvelope::new();
+        env.key_on();
+        assert_eq!(env.state(), EnvelopeState::Attack);
+        assert_eq!(env.value(), 0);
+
+        // Rate 15 attack uses fast +1024 every sample (rate 31) and transitions to Decay at >= 0x7E0.
+        let adsr1 = Adsr1::new(15, 7, true);
+        let adsr2 = Adsr2::new(31, 3); // sustain level = (3 + 1) << 8 = 0x400, sustain rate = 31 (every sample)
+        let gain = Gain(0);
+
+        env.update(0, adsr1, adsr2, gain);
+        assert_eq!(env.value(), 1024);
+        assert_eq!(env.state(), EnvelopeState::Attack);
+
+        env.update(1, adsr1, adsr2, gain);
+        assert_eq!(env.value(), 0x7FF);
+        assert_eq!(env.envx(), 0x7F);
+        assert_eq!(env.state(), EnvelopeState::Decay);
+
+        // Step through Decay until Sustain level (0x400) is reached.
+        let mut counter = 2u16;
+        while env.state() == EnvelopeState::Decay && counter < 2000 {
+            env.update(counter, adsr1, adsr2, gain);
+            counter += 1;
+        }
+        assert_eq!(env.state(), EnvelopeState::Sustain);
+        assert!(env.value() <= 0x400);
+
+        // Sustain with rate 0 holds constant; rate 31 decays exponentially.
+        let held = env.value();
+        env.update(counter, adsr1, Adsr2::new(0, 3), gain);
+        assert_eq!(env.value(), held);
+
+        env.update(counter + 1, adsr1, adsr2, gain);
+        assert!(env.value() < held);
+
+        // Key-off switches to Release (-8 per sample, saturating at 0).
+        env.key_off();
+        assert_eq!(env.state(), EnvelopeState::Release);
+        let before_release = env.value();
+        env.update(counter + 2, adsr1, adsr2, gain);
+        assert_eq!(env.value(), before_release.saturating_sub(8));
+
+        for c in 0..300 {
+            env.update(c, adsr1, adsr2, gain);
+        }
+        assert_eq!(env.value(), 0);
+    }
+
+    #[test]
+    fn gain_envelope_modes_update_correctly() {
+        let adsr1_off = Adsr1::new(0, 0, false);
+        let adsr2 = Adsr2::new(0, 0);
+
+        // Fixed gain sets value = (v << 4).
+        let mut env = DspEnvelope::new();
+        env.update(0, adsr1_off, adsr2, Gain(0x40));
+        assert_eq!(env.value(), 0x400);
+
+        // LinearDecay at rate 31 (period 1) subtracts 32 per sample.
+        env.update(1, adsr1_off, adsr2, Gain(0x80 | 31));
+        assert_eq!(env.value(), 0x400 - 32);
+
+        // ExponentialDecay at rate 31: v -= 1; v -= v >> 8.
+        let before_exp = env.value();
+        env.update(2, adsr1_off, adsr2, Gain(0xA0 | 31));
+        let expected_exp = (before_exp - 1) - ((before_exp - 1) >> 8);
+        assert_eq!(env.value(), expected_exp);
+
+        // LinearIncrease at rate 31 adds 32 and clamps at 0x7FF.
+        env.update(3, adsr1_off, adsr2, Gain(0x7F)); // set to 0x7F0
+        env.update(4, adsr1_off, adsr2, Gain(0xC0 | 31));
+        assert_eq!(env.value(), 0x7FF);
+
+        // BentIncrease: +32 below 0x600, +8 at/above 0x600, clamped at 0x7FF.
+        env.update(5, adsr1_off, adsr2, Gain(0x5F)); // 0x5F0 < 0x600
+        env.update(6, adsr1_off, adsr2, Gain(0xE0 | 31));
+        assert_eq!(env.value(), 0x610); // +32
+        env.update(7, adsr1_off, adsr2, Gain(0xE0 | 31));
+        assert_eq!(env.value(), 0x618); // +8
+
+        // Release overrides gain mode (-8 per sample).
+        env.key_off();
+        env.update(8, adsr1_off, adsr2, Gain(0x7F));
+        assert_eq!(env.value(), 0x610);
+    }
 }

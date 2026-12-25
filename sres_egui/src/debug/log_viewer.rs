@@ -37,7 +37,9 @@ impl LogViewer {
             .open(is_open)
             .show(ctx, |ui| {
                 let mut debugger = emulator.debugger();
-                event_filter_widget(ui, &mut debugger.log_points, event_filter_input);
+                debugger.with_log_points_mut(|log_points| {
+                    event_filter_widget(ui, log_points, event_filter_input);
+                });
 
                 ui.separator();
 
@@ -64,5 +66,40 @@ impl LogViewer {
                         }
                     });
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sres_emulator::common::debug_events::event_mask;
+    use sres_emulator::debugger::EventFilter;
+
+    use super::*;
+
+    #[test]
+    fn log_viewer_toggle_and_headless_render_with_events() {
+        let mut viewer = LogViewer::new();
+        assert!(!viewer.is_open);
+        viewer.toggle();
+        assert!(viewer.is_open);
+
+        let mut system = System::new();
+        system.debugger().enable();
+        system.debugger().with_log_points_mut(|lp| {
+            lp.push(EventFilter::CpuStep);
+        });
+        assert_eq!(
+            system.debugger().interest_mask(),
+            event_mask::UNIMPLEMENTED | event_mask::CPU_STEP
+        );
+        system.execute_one_instruction();
+        assert!(!system.debugger().log.is_empty());
+
+        let ctx = Context::default();
+        let mut selected = InternalLink::None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            viewer.show(ui.ctx(), &system, &mut selected);
+        });
+        output.textures_delta.clear();
     }
 }

@@ -101,9 +101,9 @@ Sync points are APUIO read/write (`catch_up_to_master_clock`), audio sample boun
 
 ### Zero-cost debug events
 
-Hot path is `DEBUG_EVENTS_ENABLED.load(Ordering::Relaxed)` guard, then `#[cold]` dispatch.
+Hot path is `(interest.load(Ordering::Relaxed) & mask) != 0` on the per-instance `Arc<AtomicU32>` bitmask, then `#[cold]` dispatch (`on_event_with` for expensive event payloads).
 
-**Reject:** Unconditional `Mutex::lock()` on every cycle; `println!` in hot bus paths; always-on trace collection.
+**Reject:** Unconditional `Mutex::lock()` on every cycle; eager `on_event` constructing `CpuState`/`Spc700State` on hot paths; process-global debug flags; `println!` in hot bus paths; always-on trace collection.
 
 ---
 

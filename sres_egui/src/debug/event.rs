@@ -192,3 +192,29 @@ fn event_filter_list_widget(ui: &mut Ui, event_filters: &mut Vec<EventFilter>) {
         event_filters.remove(i);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_filter_widget_renders_filters_and_error_state_headless() {
+        let ctx = egui::Context::default();
+        let mut filters = vec![
+            EventFilter::CpuProgramCounter(0x8000..0x8001),
+            EventFilter::CpuMemoryWrite(0x2100..0x2140),
+            EventFilter::Unimplemented,
+        ];
+        let mut state = EventFilterInputState {
+            breakpoint_text: "pc ZZZ".to_string(),
+            error_message: Some("Error: Invalid range".to_string()),
+            show_help: true,
+        };
+
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            event_filter_widget(ui, &mut filters, &mut state);
+        });
+        output.textures_delta.clear();
+        assert_eq!(filters.len(), 3);
+    }
+}

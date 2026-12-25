@@ -10,7 +10,7 @@ Foundational types shared by all emulator layers.
 | `address.rs` | `Address`, `Wrap`, `AddressU24`, `AddressU16`, `AddressU15`, `InstructionMeta`. |
 | `bus.rs` | `Bus<AddressT>`, `BusDeviceU24`. |
 | `clock.rs` | `ClockInfo`. |
-| `debug_events.rs` | `DebugEventCollector`, `DebugEventCollectorRef`, `DEBUG_EVENTS_ENABLED`, `noop_collector`. |
+| `debug_events.rs` | `DebugEventCollector`, `DebugEventCollectorRef`, `event_mask`, `noop_collector`. |
 | `unimplemented.rs` | `UnimplementedBehavior`. Lives here so components can emit without importing `debugger`. |
 | `image.rs` | `Rgb15`, `Rgba32`, `ColorIdx`, `Image`. |
 | `logging.rs` | `SresLogger`, `init()`, `test_init()`. |
@@ -40,6 +40,6 @@ Foundational types shared by all emulator layers.
 
 ## Tests
 
-- Unit tests: `clock.rs` (`from_mesen_vhf`), `uint.rs` (BCD add), `image.rs` (`Rgb15::color_math`), `test_util.rs` (WAV roundtrip). Other files have none. `debug_events::test::mock_collector` aliases `noop_collector`.
+- Unit tests: `address.rs`, `util.rs`, `clock.rs` (`from_mesen_vhf`), `uint.rs` (BCD add), `image.rs` (`Rgb15::color_math`), `test_util.rs` (WAV roundtrip). `debug_events::test::mock_collector` aliases `noop_collector`.
 - `cargo nextest run -p sres_emulator --lib -E 'test(common::)'`
 

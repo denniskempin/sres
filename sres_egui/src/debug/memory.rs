@@ -84,3 +84,38 @@ impl MemoryViewer {
             });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_viewer_toggle_open_at_and_headless_render() {
+        let mut viewer = MemoryViewer::new("CPU Bus");
+        assert!(!viewer.is_open);
+
+        viewer.toggle();
+        assert!(viewer.is_open);
+        viewer.toggle();
+        assert!(!viewer.is_open);
+
+        let target = AddressU24::new(0x00, 0x2100);
+        viewer.open_at(target);
+        assert!(viewer.is_open);
+        assert_eq!(viewer.scroll_to_location, Some(target));
+
+        let ctx = Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            viewer.show(ui.ctx(), |addr| {
+                if addr.offset % 2 == 0 {
+                    Some(addr.offset as u8)
+                } else {
+                    None
+                }
+            });
+        });
+        output.textures_delta.clear();
+        // scroll_to_location is consumed once on first show.
+        assert_eq!(viewer.scroll_to_location, None);
+    }
+}

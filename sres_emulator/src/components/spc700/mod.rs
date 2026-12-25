@@ -21,6 +21,7 @@ use crate::common::address::Address;
 use crate::common::address::AddressU16;
 use crate::common::address::Wrap;
 use crate::common::bus::Bus;
+use crate::common::debug_events::event_mask;
 use crate::common::debug_events::DebugEventCollectorRef;
 use crate::common::uint::UInt;
 
@@ -98,7 +99,9 @@ impl<BusT: Spc700Bus> Spc700<BusT> {
 
     pub fn step(&mut self) {
         self.debug_event_collector
-            .on_event(Spc700Event::Step(self.debug().state()));
+            .on_event_with(event_mask::SPC700_STEP, || {
+                Spc700Event::Step(self.debug().state())
+            });
         if log::log_enabled!(target: "spc700_step", log::Level::Info) {
             info!(target: "spc700_step", "{}", self.debug().state());
         }

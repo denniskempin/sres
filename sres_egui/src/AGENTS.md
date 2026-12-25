@@ -23,7 +23,7 @@ Native/WASM egui frontend: home screen, `EmulatorApp` loop, cpal audio, and debu
 
 ## Behaviors & Gotchas
 
-1. `load_cartridge` enables the debugger (`app.rs:84`); `DebugUi` starts on `DebugCommand::Pause` (`debug.rs:53`). Debugger-off playback uses `execute_for_audio_samples` when `is_playing` (`app.rs:244-247`), else `execute_for_duration(stable_dt)` (`app.rs:249`). Debug `Run` uses `execute_for_duration(stable_dt)` (`debug.rs:77`).
+1. `load_cartridge` leaves the debugger disabled (`app.rs:82-87`) for zero-cost playback; `DebugUi` starts on `DebugCommand::Pause` (`debug.rs:51`). Debugger-off playback uses `execute_for_audio_samples` when `is_playing` (`app.rs:243-246`), else `execute_for_duration(stable_dt)` (`app.rs:248`). Debug `Run` uses `execute_for_duration(stable_dt)` (`debug.rs:75`).
 2. `main_display` updates the egui texture only when `swap_video_frame` returns true (`app.rs:212-216`). `emulator_ui` always `request_repaint` (`app.rs:281`).
 3. Native `main` may pass a CLI `Cartridge`; WASM always starts with `None` and shows `home_screen` (`main.rs:55-61`, `main.rs:89`).
 4. `Instant` is `std::time::Instant` natively and `Date.now()` milliseconds on WASM (`util.rs:80-114`).

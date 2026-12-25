@@ -1,5 +1,5 @@
 //! `EmulatorApp` (`eframe::App::ui`): home screen until a cartridge is loaded, then `emulator_ui`.
-//! `load_cartridge` builds `System::with_cartridge` and enables the debugger.
+//! `load_cartridge` builds `System::with_cartridge` with the debugger disabled (zero-cost playback).
 //! File drops load `.sfc` from `ui()` (native path/bytes, WASM `bytes_async`).
 //! Debugger-off run uses `execute_for_audio_samples` when audio is playing, else `execute_for_duration`.
 
@@ -62,7 +62,7 @@ impl EmulatorApp {
                 ColorImage::filled([32, 32], Color32::BLACK),
                 Default::default(),
             ),
-            debug_ui: DebugUi::new(cc),
+            debug_ui: DebugUi::new(&cc.egui_ctx),
             past_frame_times: RingBuffer::default(),
             audio_output: AudioOutput::new(),
             video_frame_buffer: Framebuffer::default(),
@@ -81,7 +81,6 @@ impl EmulatorApp {
 
     pub fn load_cartridge(&mut self, cartridge: Cartridge) {
         self.emulator = System::with_cartridge(&cartridge);
-        self.emulator.debugger().enable();
         self.loaded_cartridge = Some(cartridge);
         // Start audio output when a cartridge is loaded
         self.audio_output.start();

@@ -73,3 +73,52 @@ fn noise_generator_resets_counter_between_updates() {
     assert_ne!(after_third, after_second);
     assert_ne!(after_fourth, after_third);
 }
+
+#[test]
+fn flg_bitfields_and_reset_defaults() {
+    let default_flg = Flg::default();
+    assert_eq!(default_flg.0, 0xE0);
+    assert!(default_flg.reset());
+    assert!(default_flg.mute());
+    assert!(default_flg.echo_disable());
+    assert_eq!(default_flg.noise_frequency(), 0);
+
+    let custom = Flg::from(0x1F);
+    assert!(!custom.reset());
+    assert!(!custom.mute());
+    assert!(!custom.echo_disable());
+    assert_eq!(custom.noise_frequency(), 0x1F);
+
+    let mut s_dsp = SDsp::default();
+    s_dsp.write_register(0x5D, 0x12);
+    s_dsp.write_register(0x6C, 0x1F);
+    s_dsp.write_register(0x3D, 0xFF);
+    assert_eq!(s_dsp.debug().sample_directory(), 0x12);
+    assert_eq!(s_dsp.debug().flags(), Flg(0x1F));
+    assert_eq!(s_dsp.debug().noise_enable(), 0xFF);
+
+    s_dsp.reset();
+    assert_eq!(s_dsp.debug().sample_directory(), 0);
+    assert_eq!(s_dsp.debug().flags(), Flg(0xE0));
+    assert_eq!(s_dsp.debug().noise_enable(), 0);
+}
+
+#[test]
+fn generate_sample_saturates_multi_voice_mix() {
+    let mut s_dsp = SDsp::default();
+    let ram = [0u8; 0x10000];
+    // Configure all 8 voices for constant noise at max positive volume & fixed max gain.
+    // NoiseGenerator initial bits = 0x4000 (bit 0 == 0 -> sample = -0x4000), so with
+    // vol_l = vol_r = -128 or +127 across 8 voices, saturating_add hits i16::MIN/MAX.
+    s_dsp.write_register(0x6C, 0x00); // noise freq 0 (constant bits = 0x4000)
+    s_dsp.write_register(0x3D, 0xFF); // NON = all 8 voices
+    for v in 0..8u8 {
+        let base = v << 4;
+        s_dsp.write_register(base, 0x7F); // VOLL = +127
+        s_dsp.write_register(base + 1, 0x7F); // VOLR = +127
+        s_dsp.write_register(base + 5, 0x00); // ADSR off
+        s_dsp.write_register(base + 7, 0x7F); // GAIN = fixed 127
+    }
+    let mixed = s_dsp.generate_sample(&ram);
+    assert_eq!(mixed, i16::MIN);
+}

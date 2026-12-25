@@ -1,7 +1,6 @@
 //! `PpuDebugWindow` tabs (Background, Sprites, VRAM, Palette) over `emulator.debug().ppu()` (`PpuDebug`).
 //! Sprite thumbnails refresh only visible `TableBuilder` rows. Textures start as `ColorImage::example` until first `show`.
 
-use eframe::CreationContext;
 use egui::ColorImage;
 use egui::Context;
 use egui::TextureHandle;
@@ -36,14 +35,14 @@ pub struct PpuDebugWindow {
 }
 
 impl PpuDebugWindow {
-    pub fn new(cc: &CreationContext) -> Self {
+    pub fn new(ctx: &Context) -> Self {
         PpuDebugWindow {
             open: false,
             selected_tab: PpuDebugTabs::Background,
-            background_widget: PpuBackgroundWidget::new(cc),
-            sprites_widget: PpuSpritesWidget::new(cc),
-            vram_widget: PpuVramWidget::new(cc),
-            palette_widget: PpuPaletteWidget::new(cc),
+            background_widget: PpuBackgroundWidget::new(ctx),
+            sprites_widget: PpuSpritesWidget::new(ctx),
+            vram_widget: PpuVramWidget::new(ctx),
+            palette_widget: PpuPaletteWidget::new(ctx),
         }
     }
 
@@ -89,14 +88,10 @@ struct PpuBackgroundWidget {
 }
 
 impl PpuBackgroundWidget {
-    pub fn new(cc: &CreationContext) -> Self {
+    pub fn new(ctx: &Context) -> Self {
         PpuBackgroundWidget {
             selected_bg: BackgroundId::BG1,
-            tilemap_texture: cc.egui_ctx.load_texture(
-                "Tilemap",
-                ColorImage::example(),
-                Default::default(),
-            ),
+            tilemap_texture: ctx.load_texture("Tilemap", ColorImage::example(), Default::default()),
         }
     }
 
@@ -146,11 +141,11 @@ struct PpuSpritesWidget {
 const SPRITE_THUMBNAIL_SIZE: f32 = 32.0;
 
 impl PpuSpritesWidget {
-    pub fn new(cc: &CreationContext) -> Self {
+    pub fn new(ctx: &Context) -> Self {
         let placeholder = ColorImage::example();
         let sprite_thumbnails = (0..128)
             .map(|i| {
-                cc.egui_ctx.load_texture(
+                ctx.load_texture(
                     format!("SpriteThumbnail{i}"),
                     placeholder.clone(),
                     TextureOptions::NEAREST,
@@ -247,14 +242,10 @@ struct PpuVramWidget {
 }
 
 impl PpuVramWidget {
-    pub fn new(cc: &CreationContext) -> Self {
+    pub fn new(ctx: &Context) -> Self {
         PpuVramWidget {
             selection: VramRenderSelection::Background(BackgroundId::BG1),
-            vram_texture: cc.egui_ctx.load_texture(
-                "Vram",
-                ColorImage::example(),
-                TextureOptions::NEAREST,
-            ),
+            vram_texture: ctx.load_texture("Vram", ColorImage::example(), TextureOptions::NEAREST),
         }
     }
 
@@ -328,13 +319,9 @@ struct PpuPaletteWidget {
 }
 
 impl PpuPaletteWidget {
-    pub fn new(cc: &CreationContext) -> Self {
+    pub fn new(ctx: &Context) -> Self {
         PpuPaletteWidget {
-            palette_texture: cc.egui_ctx.load_texture(
-                "Palette",
-                ColorImage::example(),
-                Default::default(),
-            ),
+            palette_texture: ctx.load_texture("Palette", ColorImage::example(), Default::default()),
         }
     }
 

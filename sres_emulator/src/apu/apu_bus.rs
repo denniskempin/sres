@@ -8,6 +8,7 @@ use log::trace;
 use super::timers::ApuTimers;
 use crate::common::address::AddressU16;
 use crate::common::bus::Bus;
+use crate::common::debug_events::event_mask;
 #[cfg(test)]
 use crate::common::debug_events::noop_collector;
 use crate::common::debug_events::DebugEventCollectorRef;
@@ -160,7 +161,7 @@ impl Bus<AddressU16> for ApuBus {
         };
 
         self.debug_event_collector
-            .on_event(ApuBusEvent::Read(addr, value));
+            .on_event(event_mask::APU_BUS_READ, ApuBusEvent::Read(addr, value));
 
         // Update timers with 1 SPC cycle
         self.timers.update(1);
@@ -171,7 +172,7 @@ impl Bus<AddressU16> for ApuBus {
     #[allow(clippy::match_same_arms)] // `$F8`/`$F9` is RAM; `_` is also RAM, not unknown I/O.
     fn cycle_write_u8(&mut self, addr: AddressU16, value: u8) {
         self.debug_event_collector
-            .on_event(ApuBusEvent::Write(addr, value));
+            .on_event(event_mask::APU_BUS_WRITE, ApuBusEvent::Write(addr, value));
         trace!("{:08} [SPC] write {addr:}", self.master_clock);
 
         // SPC cycle at the start of this write bus-cycle; the CPUIO out ports latch (and become

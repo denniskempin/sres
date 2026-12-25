@@ -204,4 +204,85 @@ mod tests {
         bad_sram_size[24] = 64;
         assert!(SnesHeader::parse_header(&bad_sram_size).is_err());
     }
+
+    fn make_header(name: &str, mapping: u8, rom_shift: u8, sram_shift: u8) -> [u8; 32] {
+        let mut h = [0u8; 32];
+        h[..21].fill(b' ');
+        let bytes = name.as_bytes();
+        h[..bytes.len().min(21)].copy_from_slice(&bytes[..bytes.len().min(21)]);
+        h[21] = mapping;
+        h[23] = rom_shift;
+        h[24] = sram_shift;
+        h
+    }
+
+    #[test]
+    fn with_sfc_data_lorom_and_sram_handling() {
+        let mut rom = vec![0u8; 0x8000];
+        let header = make_header("TEST LOROM", 0x20, 0x03, 0x03); // LoRom, FastROM, shift<5 -> 32KB, 8KB SRAM
+        rom[0x7FC0..0x7FE0].copy_from_slice(&header);
+
+        // Default SRAM is zero-filled to header.sram_size.
+        let cart = Cartridge::with_sfc_data(&rom, None).unwrap();
+        assert_eq!(cart.header.name, "TEST LOROM");
+        assert_eq!(cart.header.mapping_mode, MappingMode::LoRom);
+        assert!(cart.header.fast_rom);
+        assert_eq!(cart.header.rom_size, 32 * 1024);
+        assert_eq!(cart.header.sram_size, 8 * 1024);
+        assert_eq!(cart.sram.len(), 8 * 1024);
+        assert!(cart.sram.iter().all(|&b| b == 0));
+
+        // Matching SRAM data is loaded verbatim.
+        let srm = vec![0x5Au8; 8 * 1024];
+        let cart_with_srm = Cartridge::with_sfc_data(&rom, Some(&srm)).unwrap();
+        assert_eq!(cart_with_srm.sram, srm);
+
+        // Mismatched SRAM size fails.
+        assert!(Cartridge::with_sfc_data(&rom, Some(&[0u8; 16])).is_err());
+    }
+
+    #[test]
+    fn with_sfc_data_hirom_detection() {
+        let mut rom = vec![0u8; 0x10000];
+        let header = make_header("TEST HIROM", 0x01, 0x08, 0x00); // HiRom, SlowROM, 256KB, no SRAM
+        rom[0xFFC0..0xFFE0].copy_from_slice(&header);
+
+        let cart = Cartridge::with_sfc_data(&rom, None).unwrap();
+        assert_eq!(cart.header.name, "TEST HIROM");
+        assert_eq!(cart.header.mapping_mode, MappingMode::HiRom);
+        assert!(!cart.header.fast_rom);
+        assert_eq!(cart.header.rom_size, 256 * 1024);
+        assert_eq!(cart.header.sram_size, 0);
+        assert!(cart.sram.is_empty());
+    }
+
+    #[test]
+    fn with_sfc_data_rejects_ambiguous_or_invalid_headers() {
+        // Too short to hold even a LoRom header.
+        assert!(Cartridge::with_sfc_data(&[0u8; 0x100], None).is_err());
+
+        // Empty name is rejected.
+        let mut empty_name = vec![0u8; 0x8000];
+        empty_name[0x7FC0..0x7FE0].copy_from_slice(&make_header("   ", 0x00, 0x08, 0x00));
+        assert!(Cartridge::with_sfc_data(&empty_name, None).is_err());
+
+        // Mapping mode mismatch at LoRom location (HiRom byte 0x01 placed at 0x7FC0).
+        let mut mismatch = vec![0u8; 0x8000];
+        mismatch[0x7FC0..0x7FE0].copy_from_slice(&make_header("WRONG MAP", 0x01, 0x08, 0x00));
+        assert!(Cartridge::with_sfc_data(&mismatch, None).is_err());
+
+        // Both LoRom and HiRom valid headers -> ambiguous error.
+        let mut both = vec![0u8; 0x10000];
+        both[0x7FC0..0x7FE0].copy_from_slice(&make_header("LOROM", 0x00, 0x08, 0x00));
+        both[0xFFC0..0xFFE0].copy_from_slice(&make_header("HIROM", 0x01, 0x08, 0x00));
+        assert!(Cartridge::with_sfc_data(&both, None).is_err());
+    }
+
+    #[test]
+    fn with_program_builds_default_header_cartridge() {
+        let cart = Cartridge::with_program(&[0xEA, 0xDB]);
+        assert_eq!(cart.rom, vec![0xEA, 0xDB]);
+        assert!(cart.sram.is_empty());
+        assert_eq!(cart.header, SnesHeader::default());
+    }
 }

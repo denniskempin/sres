@@ -14,7 +14,6 @@ use std::fmt::Debug;
 use std::time::Duration;
 
 use apu::ApuDebugWindow;
-use eframe::CreationContext;
 use egui::Color32;
 use egui::Context;
 use egui::RichText;
@@ -47,11 +46,11 @@ pub struct DebugUi {
 }
 
 impl DebugUi {
-    pub fn new(cc: &CreationContext) -> Self {
+    pub fn new(ctx: &Context) -> Self {
         DebugUi {
             command: DebugCommand::Pause,
             alert: Alert::default(),
-            ppu_debug: PpuDebugWindow::new(cc),
+            ppu_debug: PpuDebugWindow::new(ctx),
             apu_debug: ApuDebugWindow::new(),
             memory_viewer: MemoryViewer::new("CPU Bus"),
             log_viewer: LogViewer::new(),
@@ -163,11 +162,9 @@ impl DebugUi {
         }
 
         ui.separator();
-        event::event_filter_widget(
-            ui,
-            &mut emulator.debugger().break_points,
-            &mut self.event_filter_input,
-        );
+        emulator.debugger().with_break_points_mut(|break_points| {
+            event::event_filter_widget(ui, break_points, &mut self.event_filter_input);
+        });
         ui.separator();
         cpu::cpu_state_widget(ui, emulator);
         ui.separator();
@@ -241,4 +238,103 @@ pub enum InternalLink {
     CpuMemory(AddressU24),
     CpuProgramCounter(AddressU24),
     Spc700ProgramCounter(AddressU16),
+}
+
+#[cfg(test)]
+mod tests {
+    use sres_emulator::debugger::EventFilter;
+    use sres_emulator::Cartridge;
+
+    use super::*;
+
+    fn test_system(program: &[u8]) -> System {
+        let mut rom = vec![0u8; 0x8000];
+        rom[..program.len()].copy_from_slice(program);
+        rom[0x7FFC] = 0x00;
+        rom[0x7FFD] = 0x80;
+        let mut system = System::with_cartridge(&Cartridge::with_program(&rom));
+        system.force_headless();
+        system
+    }
+
+    #[test]
+    fn run_emulator_steps_pauses_breaks_and_alerts_on_halt() {
+        let ctx = Context::default();
+        let mut debug_ui = DebugUi::new(&ctx);
+        // $8000: NOP; NOP; STP
+        let mut system = test_system(&[0xEA, 0xEA, 0xDB]);
+
+        // Starts paused: run_emulator does not advance PC.
+        assert_eq!(debug_ui.command, DebugCommand::Pause);
+        debug_ui.run_emulator(&mut system, 0.016);
+        assert_eq!(
+            system.debug().cpu().state().instruction.address.offset,
+            0x8000
+        );
+
+        // StepInstructions(2) steps once and decrements to StepInstructions(1), then pauses.
+        debug_ui.command = DebugCommand::StepInstructions(2);
+        debug_ui.run_emulator(&mut system, 0.016);
+        assert_eq!(debug_ui.command, DebugCommand::StepInstructions(1));
+        assert_eq!(
+            system.debug().cpu().state().instruction.address.offset,
+            0x8001
+        );
+
+        debug_ui.run_emulator(&mut system, 0.016);
+        assert_eq!(debug_ui.command, DebugCommand::Pause);
+        assert_eq!(
+            system.debug().cpu().state().instruction.address.offset,
+            0x8002
+        );
+
+        // Next step hits STP -> Run pauses and opens halt alert.
+        debug_ui.command = DebugCommand::Run;
+        debug_ui.run_emulator(&mut system, 0.016);
+        assert_eq!(debug_ui.command, DebugCommand::Pause);
+        assert!(debug_ui.alert.is_open);
+        assert_eq!(debug_ui.alert.text, "CPU Halted");
+
+        // Breakpoint during Run pauses and records break_reason.
+        let mut loop_sys = test_system(&[0xEA, 0x80, 0xFD]); // NOP; BRA -3
+        let bp = EventFilter::CpuProgramCounter(0x008001..0x008002);
+        loop_sys.debugger().enable();
+        loop_sys.debugger().add_break_point(bp.clone());
+        debug_ui.command = DebugCommand::Run;
+        debug_ui.run_emulator(&mut loop_sys, 0.016);
+        assert_eq!(debug_ui.command, DebugCommand::Pause);
+        assert_eq!(debug_ui.break_reason.as_ref().unwrap().trigger, bp);
+
+        // StepScanlines(1) and StepFrames(1) advance and return to Pause.
+        loop_sys.debugger().remove_break_point(&bp);
+        let v0 = loop_sys.clock_info().total_scanlines();
+        debug_ui.command = DebugCommand::StepScanlines(1);
+        debug_ui.run_emulator(&mut loop_sys, 0.016);
+        assert_eq!(debug_ui.command, DebugCommand::Pause);
+        assert!(loop_sys.clock_info().total_scanlines() > v0);
+
+        let f0 = loop_sys.clock_info().f;
+        debug_ui.command = DebugCommand::StepFrames(1);
+        debug_ui.run_emulator(&mut loop_sys, 0.016);
+        assert_eq!(debug_ui.command, DebugCommand::Pause);
+        assert!(loop_sys.clock_info().f > f0);
+    }
+
+    #[test]
+    fn modals_routes_internal_link_and_renders_headless() {
+        let ctx = Context::default();
+        let mut debug_ui = DebugUi::new(&ctx);
+        let mut system = test_system(&[0xEA, 0x80, 0xFD]);
+        debug_ui.selected_memory_location = InternalLink::CpuMemory(AddressU24::new(0x00, 0x8000));
+        debug_ui.alert.show("Test alert");
+
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            debug_ui.modals(ui.ctx(), &mut system);
+        });
+        output.textures_delta.clear();
+        assert!(matches!(
+            debug_ui.selected_memory_location,
+            InternalLink::None
+        ));
+    }
 }

@@ -55,7 +55,7 @@ Run build, lint, test, and check commands inside the Nix dev shell (`nix develop
 - **Generic CPU bus**: `Cpu<BusT: MainBus>` and `Spc700<BusT: Spc700Bus>` — bus injected at compile time.
 - **8/16-bit dispatch**: CPU instructions generic over `T: UInt`; dispatch by M/X status flags at runtime.
 - **PPU scanline renderer**: Draws one scanline at a time; new frame available only on vblank rise.
-- **Zero-cost debug**: `DebugEventCollector` guarded by `DEBUG_EVENTS_ENABLED` atomic; `#[cold]` dispatch (`on_event` / `on_error` / `on_unimplemented`).
+- **Zero-cost debug**: `DebugEventCollectorRef` is guarded by a per-instance `Arc<AtomicU32>` event-interest bitmask (`event_mask::*`, `Ordering::Relaxed`); `#[cold]` dispatch (`on_event` / `on_event_with` / `on_error` / `on_unimplemented`).
 - **Save states**: `PpuState` encoded with `bitcode`. APU and CPU are not snapshotted.
 
 ## Entry Point Call Chain

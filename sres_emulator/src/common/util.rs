@@ -118,3 +118,53 @@ pub fn format_memory_u16(memory: &[u16]) -> String {
     let bytes = writer.into_inner().unwrap();
     String::from_utf8(bytes).unwrap()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_buffer_push_truncates_and_orders_newest_first() {
+        let mut buf: RingBuffer<u32, 3> = RingBuffer::default();
+        assert!(buf.is_empty());
+        assert_eq!(buf.len(), 0);
+
+        buf.push(1);
+        buf.push(2);
+        buf.push(3);
+        buf.push(4); // evicts 1
+        assert!(!buf.is_empty());
+        assert_eq!(buf.len(), 3);
+        assert_eq!(buf.iter().copied().collect::<Vec<_>>(), vec![4, 3, 2]);
+        assert_eq!(buf.pop(), 4);
+        assert_eq!(buf.drain().collect::<Vec<_>>(), vec![3, 2]);
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn edge_detector_latches_rise_and_fall_once() {
+        let mut edge = EdgeDetector::new();
+        assert!(!edge.consume_rise());
+        assert!(!edge.consume_fall());
+
+        // Low -> High sets rise once.
+        edge.update_signal(true);
+        edge.update_signal(true);
+        assert!(edge.consume_rise());
+        assert!(!edge.consume_rise());
+        assert!(!edge.consume_fall());
+
+        // High -> Low sets fall once.
+        edge.update_signal(false);
+        edge.update_signal(false);
+        assert!(edge.consume_fall());
+        assert!(!edge.consume_fall());
+        assert!(!edge.consume_rise());
+    }
+
+    #[test]
+    fn format_memory_renders_hex_rows() {
+        assert_eq!(format_memory(&[0x01, 0xAB, 0xFF]), "01 AB FF \n");
+        assert_eq!(format_memory_u16(&[0x0001, 0xABCD]), "0001 ABCD \n");
+    }
+}

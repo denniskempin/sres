@@ -155,4 +155,78 @@ mod tests {
         assert_eq!(vram[AddressU15::new(0xFFFF)], 0x1234);
         assert_eq!(vram[AddressU15::new(0x8000)], vram[AddressU15::new(0x0000)]);
     }
+
+    #[test]
+    fn vmain_increment_modes_and_amounts_on_write() {
+        let mut vram = Vram::new();
+
+        // M=0 (increment after low write $2118), step=1
+        vram.write_vmain(0x00);
+        vram.write_vmaddl(0x10);
+        vram.write_vmaddh(0x00);
+        vram.write_vmdatah(0xAA); // does not increment
+        vram.write_vmdatal(0xBB); // increments 0x10 -> 0x11
+        vram.write_vmdatal(0xCC); // writes 0x11 low, increments 0x11 -> 0x12
+        assert_eq!(vram[AddressU15::new(0x0010)], 0xAABB);
+        assert_eq!(vram[AddressU15::new(0x0011)], 0x00CC);
+
+        // M=1 (increment after high write $2119), step=32
+        vram.write_vmain(0x81);
+        vram.write_vmaddl(0x00);
+        vram.write_vmaddh(0x01); // addr = 0x0100
+        vram.write_vmdatal(0x11);
+        vram.write_vmdatah(0x22); // increments to 0x0120
+        vram.write_vmdatal(0x33);
+        vram.write_vmdatah(0x44); // increments to 0x0140
+        assert_eq!(vram[AddressU15::new(0x0100)], 0x2211);
+        assert_eq!(vram[AddressU15::new(0x0120)], 0x4433);
+
+        // Step=128 for both bits 0..=1 == 2 and == 3
+        for vmain in [0x82u8, 0x83u8] {
+            vram.write_vmain(vmain);
+            vram.write_vmaddl(0x00);
+            vram.write_vmaddh(0x02); // addr = 0x0200
+            vram.write_vmdatal(0x55);
+            vram.write_vmdatah(0x66); // increments to 0x0280
+            vram.write_vmdatal(0x77);
+            vram.write_vmdatah(0x88);
+            assert_eq!(vram[AddressU15::new(0x0200)], 0x6655);
+            assert_eq!(vram[AddressU15::new(0x0280)], 0x8877);
+        }
+    }
+
+    #[test]
+    fn vram_read_latch_and_wraparound() {
+        let mut vram = Vram::new();
+        // Write 2 words at 0x7FFF and 0x0000 (wrapping across 15-bit boundary).
+        vram.write_vmain(0x80); // M=1, step=1
+        vram.write_vmaddl(0xFF);
+        vram.write_vmaddh(0x7F);
+        vram.write_vmdatal(0x12);
+        vram.write_vmdatah(0x34); // wraps to 0x0000
+        vram.write_vmdatal(0x56);
+        vram.write_vmdatah(0x78);
+        assert_eq!(vram[AddressU15::new(0x7FFF)], 0x3412);
+        assert_eq!(vram[AddressU15::new(0x0000)], 0x7856);
+
+        // Setting VMADD sets read_latch so the first triggered read does not increment.
+        vram.write_vmain(0x80); // M=1: increment on $213A
+        vram.write_vmaddl(0xFF);
+        vram.write_vmaddh(0x7F);
+        assert_eq!(vram.read_vmdatalread(), 0x12);
+        assert_eq!(vram.read_vmdatahread(), 0x34); // consumes latch, stays at 0x7FFF
+        assert_eq!(vram.read_vmdatalread(), 0x12);
+        assert_eq!(vram.read_vmdatahread(), 0x34); // increments to 0x0000
+        assert_eq!(vram.read_vmdatalread(), 0x56);
+        assert_eq!(vram.read_vmdatahread(), 0x78);
+
+        // M=0: latch and increment on $2139 instead of $213A.
+        vram.write_vmain(0x00);
+        vram.write_vmaddl(0xFF);
+        vram.write_vmaddh(0x7F);
+        assert_eq!(vram.read_vmdatahread(), 0x34); // does not consume latch
+        assert_eq!(vram.read_vmdatalread(), 0x12); // consumes latch, stays at 0x7FFF
+        assert_eq!(vram.read_vmdatalread(), 0x12); // increments to 0x0000
+        assert_eq!(vram.read_vmdatalread(), 0x56);
+    }
 }

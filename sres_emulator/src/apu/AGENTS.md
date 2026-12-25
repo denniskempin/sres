@@ -52,5 +52,5 @@ Register semantics: `docs/index.md`.
 
 ## Tests
 
-- Lib tests: Mesen IPL trace (`test.rs` `INIT_TRACE`), timer unit tests (`timers.rs`), `$F2` DSPADDR readback (`apu_bus.rs` `dspaddr_reads_back_written_bit7`).
+- Lib tests: `mod.rs` (lazy catch-up boundaries, buffer overflow, CPUIO deferral, `reset`, `AudioBuffer`), Mesen IPL trace (`test.rs`), timers (`timers.rs`), `$F2` readback (`apu_bus.rs`).
 - `cargo nextest run -p sres_emulator --lib -E 'test(apu::)'`

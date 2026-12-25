@@ -16,6 +16,7 @@ use crate::common::address::AddressU24;
 use crate::common::bus::Bus;
 use crate::common::bus::BusDeviceU24;
 use crate::common::clock::ClockInfo;
+use crate::common::debug_events::event_mask;
 use crate::common::debug_events::DebugEventCollectorRef;
 use crate::common::uint::U16Ext;
 use crate::common::unimplemented::UnimplementedBehavior;
@@ -154,17 +155,19 @@ impl<PpuT: BusDeviceU24, ApuT: BusDeviceU24> MainBusImpl<PpuT, ApuT> {
                 0
             }
         };
-        self.debug_event_collector.on_event_with(|| {
-            MainBusEvent::Read(addr, value, self.clock.clock_info().master_clock)
-        });
+        self.debug_event_collector
+            .on_event_with(event_mask::MAIN_BUS_READ, || {
+                MainBusEvent::Read(addr, value, self.clock.clock_info().master_clock)
+            });
         value
     }
 
     #[allow(clippy::single_match)]
     pub fn bus_write(&mut self, addr: AddressU24, value: u8) {
-        self.debug_event_collector.on_event_with(|| {
-            MainBusEvent::Write(addr, value, self.clock.clock_info().master_clock)
-        });
+        self.debug_event_collector
+            .on_event_with(event_mask::MAIN_BUS_WRITE, || {
+                MainBusEvent::Write(addr, value, self.clock.clock_info().master_clock)
+            });
         match self.memory_map(addr) {
             MemoryBlock::Ram(offset) => self.wram[offset] = value,
             MemoryBlock::Rom(offset) => {

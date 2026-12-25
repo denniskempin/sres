@@ -275,4 +275,100 @@ mod tests {
         assert_eq!(usize::from(AddressU15::new(0xFFFF)), 0x7FFF);
         assert_eq!(usize::from(AddressU15::new(0x8000)), 0x0000);
     }
+
+    #[test]
+    fn address_u24_wrapping_and_conversions() {
+        let base = AddressU24::new(0x01, 0x02FE);
+        assert_eq!(u32::from(base), 0x0102FE);
+        assert_eq!(AddressU24::from(0x0102FEu32), base);
+        assert_eq!(format!("{base}"), "$0102FE");
+        assert_eq!(AddressU24::new_direct_page(0x01, 0x02, 0xFE), base);
+
+        // WrapPage wraps within the 256-byte page.
+        assert_eq!(base.add(4u8, Wrap::WrapPage), AddressU24::new(0x01, 0x0202));
+        assert_eq!(
+            AddressU24::new(0x01, 0x0201).sub(3u8, Wrap::WrapPage),
+            AddressU24::new(0x01, 0x02FE)
+        );
+
+        // WrapBank wraps offset within the 64 KiB bank.
+        let bank_end = AddressU24::new(0x02, 0xFFFE);
+        assert_eq!(
+            bank_end.add(4u16, Wrap::WrapBank),
+            AddressU24::new(0x02, 0x0002)
+        );
+        assert_eq!(
+            AddressU24::new(0x02, 0x0001).sub(3u16, Wrap::WrapBank),
+            AddressU24::new(0x02, 0xFFFE)
+        );
+
+        // NoWrap crosses banks cleanly.
+        assert_eq!(
+            bank_end.add(4u16, Wrap::NoWrap),
+            AddressU24::new(0x03, 0x0002)
+        );
+        assert_eq!(
+            AddressU24::new(0x03, 0x0002).sub(4u16, Wrap::NoWrap),
+            bank_end
+        );
+
+        // Signed add and page-cross detection.
+        assert_eq!(
+            base.add_signed(4, Wrap::NoWrap),
+            AddressU24::new(0x01, 0x0302)
+        );
+        assert_eq!(
+            base.add_signed(-4, Wrap::NoWrap),
+            AddressU24::new(0x01, 0x02FA)
+        );
+        assert_eq!(
+            base.add_detect_page_cross(1u8, Wrap::NoWrap),
+            (false, AddressU24::new(0x01, 0x02FF))
+        );
+        assert_eq!(
+            base.add_detect_page_cross(2u8, Wrap::NoWrap),
+            (true, AddressU24::new(0x01, 0x0300))
+        );
+    }
+
+    #[test]
+    fn address_u16_wrapping_and_conversions() {
+        let base = AddressU16::new_direct_page(0x01, 0xFE);
+        assert_eq!(base, AddressU16(0x01FE));
+        assert_eq!(u32::from(base), 0x01FE);
+        assert_eq!(AddressU16::from(0x01FEu32), base);
+        assert_eq!(format!("{base}"), "$01FE");
+
+        assert_eq!(base.add(4u8, Wrap::WrapPage), AddressU16(0x0102));
+        assert_eq!(
+            AddressU16(0x0101).sub(3u8, Wrap::WrapPage),
+            AddressU16(0x01FE)
+        );
+        assert_eq!(
+            AddressU16(0xFFFE).add(4u16, Wrap::NoWrap),
+            AddressU16(0x0002)
+        );
+        assert_eq!(
+            AddressU16(0x0002).sub(4u16, Wrap::NoWrap),
+            AddressU16(0xFFFE)
+        );
+        assert_eq!(base.add_signed(-2, Wrap::NoWrap), AddressU16(0x01FC));
+        assert_eq!(
+            base.add_detect_page_cross(2u8, Wrap::NoWrap),
+            (true, AddressU16(0x0200))
+        );
+    }
+
+    #[test]
+    fn address_u15_arithmetic_and_byte_setters() {
+        let mut addr = AddressU15::new(0x0000);
+        addr.set_low_byte(0xFE);
+        addr.set_high_byte(0xFF); // bit 7 masked off -> 0x7F
+        assert_eq!(addr.value(), 0x7FFE);
+        assert_eq!(format!("{addr}"), "$7FFE");
+
+        assert_eq!(addr + 4u16, AddressU15::new(0x0002));
+        assert_eq!(addr + 4u32, AddressU15::new(0x0002));
+        assert_eq!(AddressU15::new(0x0001) - 3u16, AddressU15::new(0x7FFE));
+    }
 }
