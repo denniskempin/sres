@@ -123,7 +123,7 @@ Follow [../code-review/SKILL.md](../code-review/SKILL.md) exactly:
 2. Apply these SRES overrides:
    - Use the base branch recorded in Step 1.6 (prefer local `main` when branched from unpushed local `main` rather than stale `origin/main`). If `gh` is unauthenticated, set `pr_meta: null` without blocking.
    - Build `walkthrough.json` programmatically from the captured `.patch` via a short Python script (splitting on `^diff --git `) rather than hand-writing escaped diff strings via `write_file`.
-   - Run the renderer directly with `python3 ~/.gemini/config/skills/review-walkthrough/scripts/render_walkthrough.py --input ... --diff ... --output <artifactDir>/scratch/SRES-N-walkthrough.html` (`uv` is not installed).
+   - Run the renderer directly with `python3 ~/.gemini/config/skills/review-walkthrough/scripts/render_walkthrough.py --input ... --diff ... --repo . --base "$merge_base" --head "$head_sha" --output <artifactDir>/scratch/SRES-N-walkthrough.html` (`uv` is not installed). When `difft` is not on `PATH`, run it inside `nix develop -c python3 ...` so `difftastic` from `flake.nix` is used.
    - When `DISPLAY` and `WAYLAND_DISPLAY` are unset, skip `xdg-open` (headless OrbStack `xdg-open` fails) and report the clickable file link instead.
    - Do **not** post the walkthrough to Linear.
 3. Keep all generated walkthrough files (patch, JSON, HTML) outside the repo checkout—e.g. in `<artifactDir>/scratch/SRES-N-walkthrough.html`—so the working tree stays clean.
