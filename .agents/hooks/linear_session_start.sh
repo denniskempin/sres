@@ -52,10 +52,32 @@ if not issue_num:
 
 issue_id = f"SRES-{issue_num}"
 
-# Best-effort tag via local ConversationService (never block SessionStart on failure).
+# Best-effort subagent guard + tag via local ConversationService (never block SessionStart on failure).
 ls_addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "")
 csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "")
 if ls_addr and csrf and conv_id:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    headers = {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+        "x-antigravity-csrf-token": csrf,
+    }
+    try:
+        get_body = json.dumps({"conversationId": conv_id}).encode("utf-8")
+        get_req = urllib.request.Request(
+            f"http://{ls_addr}/product.v1.ConversationService/GetConversation",
+            data=get_body,
+            headers=headers,
+            method="POST",
+        )
+        with opener.open(get_req, timeout=2) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if data.get("metadata", {}).get("parentConversationId"):
+            print("{}")
+            sys.exit(0)
+    except Exception:
+        pass
+
     try:
         body = json.dumps(
             {
@@ -66,14 +88,9 @@ if ls_addr and csrf and conv_id:
         req = urllib.request.Request(
             f"http://{ls_addr}/product.v1.ConversationService/UpdateConversation",
             data=body,
-            headers={
-                "Content-Type": "application/json",
-                "Connect-Protocol-Version": "1",
-                "x-antigravity-csrf-token": csrf,
-            },
+            headers=headers,
             method="POST",
         )
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(req, timeout=2):
             pass
     except Exception:
@@ -83,7 +100,8 @@ msg = (
     f"Active Git branch/worktree (`{matched_source}`) matches Linear issue **{issue_id}** "
     f"(https://linear.app/sres/issue/{issue_id}). "
     f"Conversation ID: `{conv_id}`. "
-    f"Follow `.agents/skills/linear/SKILL.md` and `.agents/rules/linear-sync.md` when reading, planning, or syncing updates for {issue_id}."
+    f"Use `.agents/skills/fix-linear-issue/SKILL.md` for end-to-end implementation, "
+    f"or `.agents/skills/linear/SKILL.md` + `.agents/rules/linear-sync.md` for one-off queries/updates."
 )
 
 print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}))

@@ -51,5 +51,5 @@ Unimplemented PPU features follow root (ignore write / read 0) unless noted. Nam
 
 ## Tests
 
-- Golden-image: `cargo nextest run -p sres_emulator --test ppu_tests` (`tests/ppu_tests`).
+- Golden-image: `cargo nextest run -p sres_emulator --test integration ppu_tests::` (`tests/ppu_tests`).
 - Lib: `cargo nextest run -p sres_emulator --lib -E 'test(components::ppu::)'`

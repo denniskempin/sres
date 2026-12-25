@@ -30,12 +30,8 @@ run_vet() {
 
 run_test() {
   banner "Tests"
-  # egui_kittest/wgpu needs an X display. GitHub-hosted runners have none.
-  if [[ -z "${DISPLAY:-}" ]] && command -v xvfb-run >/dev/null; then
-    xvfb-run --auto-servernum cargo nextest run --workspace --locked
-  else
-    cargo nextest run --workspace --locked
-  fi
+  cargo nextest run --workspace --locked \
+    --show-progress=none --no-input-handler --failure-output=immediate-final
 }
 
 run_wasm() {

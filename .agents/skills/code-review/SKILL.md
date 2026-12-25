@@ -19,7 +19,11 @@ Do not use this skill for Bugbot or security review (those have their own subage
 
 ## Procedure
 
-1. Resolve the diff. Default is **branch changes** against the PR base (or `main` if there is no PR). Use **uncommitted changes** only when the user says so or there is no committed work. Record the repo path, base, and any extra instructions from the user.
+1. Resolve the diff and write it to `<artifactDir>/scratch/review.patch` **before** launching the subagent so the readonly `code-reviewer` (which has `read_file` only, no shell/git) never blocks on shell access:
+   - Default base: PR base if a PR exists; otherwise local `main` when local `main` is ahead of `origin/main` and the branch was cut from it, else `origin/main` (resolve with `git merge-base`).
+   - For **branch changes**: write commit list (`git log --oneline "$merge_base"..HEAD`) plus `git diff --no-ext-diff --no-textconv --no-color "$merge_base" HEAD` into `<artifactDir>/scratch/review.patch`.
+   - For **uncommitted changes** (only when the user says so or there is no committed work): write `git status --short` plus `git diff --no-ext-diff --no-textconv --no-color HEAD` (and note or append any new untracked source files) into `<artifactDir>/scratch/review.patch`.
+   - Record the repo path, base, patch path, and any extra instructions from the user.
 2. Launch **exactly one** readonly subagent (wait for it to complete; do not resume — always a fresh subagent). Do not review the diff yourself while it runs.
    - Role/description: `SRES code review`
    - Type: `code-reviewer` if available; otherwise a readonly research/general-purpose subagent
@@ -39,11 +43,12 @@ Read the root `AGENTS.md` and the nearest directory `AGENTS.md` for every touche
 Full Repository Path: <absolute repo path>
 Diff: <branch changes | uncommitted changes>
 Base: <base branch, usually main>
+Diff file: <absolute path to scratch/review.patch>
 Custom Instructions: <user instructions, or omit this line>
 
 You are a readonly SRES code-owner reviewer. Do not edit files, do not commit, do not create PRs, do not run formatters or tests unless a check requires inspecting a command's existence.
 
-Review only the stated diff. Cite `path:line`. Map every "Reject if" / "Reject:" row in the guide to a blocker. Everything else is a nit. If a directory `AGENTS.md` is stale after an architectural change, or the root Entry Point Call Chain or Testing Strategy disagrees with the diff, that is a blocker.
+Read `Diff file` first (plus full source files as needed). Batch parallel `read_file` calls to finish in minimal turns. Review only the stated diff. Cite `path:line`. Map every "Reject if" / "Reject:" row in the guide to a blocker. Everything else is a nit. If a directory `AGENTS.md` is stale after an architectural change, or the root Entry Point Call Chain or Testing Strategy disagrees with the diff, that is a blocker.
 
 Return exactly this structure and nothing after it:
 

@@ -69,7 +69,7 @@ One sentence: what this directory implements.
 ```
 
 Filtered command examples that run today:
-- `cargo nextest run -p sres_emulator --test ppu_tests`
+- `cargo nextest run -p sres_emulator --test integration ppu_tests::`
 - `cargo nextest run -p sres_emulator --lib -E 'test(spc700::)'`
 
 Directories with children add a `## Subdirectories` table (directory, one-line purpose).

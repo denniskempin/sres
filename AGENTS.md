@@ -83,6 +83,7 @@ cpal callback (sres_egui/src/audio.rs)
 
 Golden files are auto-created on first run; verify them before committing. Mismatches write `.actual.png` / `.actual.wav`.
 Capture mid-frame MMIO with `Debugger` `EventFilter` log points, not a device-specific recorder.
+`tests/rom_tests/`, `tests/ppu_tests/`, and `tests/apu_tests/` compile into one integration target `--test integration` (e.g. `cargo nextest run -p sres_emulator --test integration ppu_tests::`).
 
 ## Error Handling & Unimplemented Hardware
 
@@ -116,7 +117,9 @@ Each module and test directory under `sres_emulator/` and `sres_egui/src` has it
 - **Binary test assets**: `.sfc`, `.xz`, `.png`, `.wav` are committed directly to git (LFS was removed in `309c47b`). Missing files fail the test; Cargo does not reassemble.
 - **bass**: Assembler for committed test ROM sources (`arch snes.cpu` / `arch snes.smp`). Test drivers load `.sfc` only.
 - **cargo-deny / cargo-vet**: `deny.toml` checks advisories, licenses, bans, and sources (`cargo deny check`); `supply-chain/` tracks `safe-to-run` crate audits (`cargo vet --locked`).
-- **cargo-nextest**: Preferred runner. `-E` uses nextest expression syntax (`|` is OR, `+` is AND).
+- **Nix dev shell**: On Nix hosts where `cc` is not on default `PATH` (non-interactive shells skip `.envrc`), run Cargo and `./check-all.sh` inside a single `nix develop -c ...` invocation.
+- **Git commits**: Agent shells lack an SSH/GPG signing agent; default to `git commit --no-gpg-sign`.
+- **cargo-nextest**: Preferred runner. `-E` uses nextest expression syntax (`|` is OR, `+` is AND). Use `--show-progress=none --no-input-handler --failure-output=immediate-final` for full failure output in non-TTY/agent shells (built into `check-all.sh`).
 - **trunk**: WASM bundler for `trunk serve` and Pages deploys (provided by `nix develop`). `./check-all.sh wasm` runs `cargo check --target wasm32-unknown-unknown`.
 
 ## Cursor Cloud specific instructions

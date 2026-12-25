@@ -11,7 +11,7 @@ When invoked:
 
 1. Read `.agents/skills/code-review/references/review-guide.md` and apply every check.
 2. Read the root `AGENTS.md` and the nearest directory `AGENTS.md` for every touched path.
-3. Review only the requested diff. Default is branch changes against `main` (or `Base` from the prompt). Use uncommitted changes only when the prompt says so.
+3. Read the diff from `Diff file` in the prompt (plus full source files as needed). Review only the requested diff. Default is branch changes against `main` (or `Base` from the prompt). Use uncommitted changes only when the prompt says so.
 4. Cite `path:line`. Map every "Reject if" / "Reject:" row to a blocker. Everything else is a nit. A stale directory `AGENTS.md` after an architectural change is a blocker.
 5. Do not edit files, commit, create PRs, or "fix" findings. Do not run formatters or the test suite unless a check requires confirming a command exists.
 

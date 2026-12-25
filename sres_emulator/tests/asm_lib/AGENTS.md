@@ -37,6 +37,6 @@ Shared include files for test ROMs. This `AGENTS.md` is the same through `tests/
 
 No Rust tests in this directory. Parent commands:
 
-- `cargo nextest run -p sres_emulator --test rom_tests`
-- `cargo nextest run -p sres_emulator --test ppu_tests`
-- `cargo nextest run -p sres_emulator --test apu_tests`
+- `cargo nextest run -p sres_emulator --test integration rom_tests::`
+- `cargo nextest run -p sres_emulator --test integration ppu_tests::`
+- `cargo nextest run -p sres_emulator --test integration apu_tests::`

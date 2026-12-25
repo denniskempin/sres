@@ -1,6 +1,6 @@
 ---
 name: linear
-description: "How this project uses Linear: SRES team, SRES-N identifiers, linear_linear MCP tools, issue workflows, Antigravity conversation sync, side-panel issue display, and plan/walkthrough sync. Use when the user mentions Linear, SRES-N, starting work on an issue, posting on an issue, or changing issue status. Do not use to review a diff (code-review), author AGENTS.md (write-agents-docs), retro a conversation (agent-retro), or run housekeeping (health-audit)."
+description: "How this project uses Linear: SRES team, SRES-N identifiers, linear_linear MCP tools, issue workflows, Antigravity conversation sync, side-panel issue display, and plan sync. Use when the user mentions Linear, SRES-N, starting work on an issue, posting on an issue, or changing issue status. Do not use to review a diff (code-review), author AGENTS.md (write-agents-docs), retro a conversation (agent-retro), or run housekeeping (health-audit)."
 ---
 
 # Linear
@@ -27,23 +27,48 @@ Statuses: `Backlog`, `Todo`, `In Progress`, `In Review`, `Done`, `Canceled`, `Du
 
 ## Tools (`linear_linear` MCP)
 
-Use the configured `linear_linear` MCP server tools (authenticate in Plugins Manager if prompted). Do not guess field names for `selectByType`—call `DescribeEntityTypes` first if unsure. Linear attachments can 404; confirm PRs with `gh` / GitHub REST when needed.
+Use the configured `linear_linear` MCP server tools (authenticate in Plugins Manager if prompted). Use the verified payloads below; only call `DescribeEntityTypes` if you need a field not listed. Linear attachments can 404; confirm PRs with `gh` / GitHub REST when needed.
 
 | Tool | Use |
 |------|-----|
-| `RetrieveEntities` | Fetch issue by `{"type": "Issue", "id": "SRES-N"}` (or Linear URL). Use `selectByType.Issue` for description, comments, relations, branch name, attachments, and UUID. |
+| `RetrieveEntities` | Fetch issue by `{"type": "Issue", "id": "SRES-N"}` (or Linear URL). Use `selectByType.Issue` for description, comments, relations, branch name, documents, attachments, and UUID. |
 | `ListIssues` / `SearchEntities` | Search or browse the SRES team queue. |
 | `PostComment` | New top-level comment (`target: {"type": "Issue", "id": "<issue-uuid>"}`). Markdown, literal newlines. Supports collapsible `>>> Title` / `+++ Title` sections and GitHub `[!NOTE]` callouts. |
 | `CreateDocument` / `UpdateDocument` / `ListDocuments` | Attach or update an implementation plan document under the issue (`parent: {"type": "Issue", "id": "SRES-N"}`). |
 | `UpdateIssue` | Status (`state: {"name": "In Progress"}`), `links` (append-only), `issueRelations`, `labels`. Requires issue UUID. Do **not** overwrite `description` unless the user asked. |
 | `PrepareFileUpload` + `CreateAttachmentFromUpload` | Upload visual evidence (e.g., PPU golden `.png` diffs or UI screenshots) to the issue's Resources. |
 
+### Verified Payloads
+
+- **`RetrieveEntities` (full issue in 1 call)**:
+
+```json
+{
+  "entities": [{"type": "Issue", "id": "SRES-N"}],
+  "selectByType": {
+    "Issue": {
+      "id": true, "identifier": true, "title": true, "url": true,
+      "status": true, "priority": true, "labels": true, "gitBranchName": true,
+      "description": true, "comments": true, "relations": true,
+      "parentIssue": true, "subIssues": true, "documents": true,
+      "attachments": true, "pullRequests": true
+    }
+  }
+}
+```
+
+  `documents: true` lists attached plan docs, so a separate `ListDocuments` call is unnecessary unless `documents` is non-empty and you need full doc content.
+- **`CreateDocument`**: `{"title": "Implementation Plan (SRES-N)", "parent": {"type": "Issue", "id": "SRES-N"}, "content": "..."}`
+- **`UpdateDocument`**: `{"document": {"id": "<doc-uuid>"}, "content": [{"type": "replace", "value": "..."}]}`
+- **`UpdateIssue`**: `{"issue": {"id": "<issue-uuid>"}, "state": {"name": "In Progress"}}`
+- **`PostComment`**: `{"target": {"type": "Issue", "id": "<issue-uuid>"}, "body": "..."}`
+
 ## Issue Lifecycle Workflow
 
 ### 1. Starting Work on `SRES-N`
 
-1. **Fetch full context**: Call `RetrieveEntities` for `SRES-N` (and `ListDocuments` for `parent: {"type": "Issue", "id": "SRES-N"}` to check for an existing plan doc). Read comments oldest-first when reconstructing history.
-2. **Rename & tag this conversation**: Run [scripts/tag_conversation.sh](./scripts/tag_conversation.sh) `SRES-N "<short issue title>"` so the conversation is titled `[SRES-N] <short issue title>` and tagged `["linear", "SRES-N"]` for instant `Ctrl+K` / `Cmd+K` lookup in Antigravity.
+1. **Fetch full context**: Call `RetrieveEntities` once for `SRES-N` using the verified `selectByType.Issue` payload above; only fetch a `Document` / call `ListDocuments` if `documents` is non-empty and you need full doc content. Read comments oldest-first when reconstructing history.
+2. **Rename & tag this conversation**: Run [scripts/tag_conversation.sh](./scripts/tag_conversation.sh) `SRES-N "<short issue title>"` directly (no need to read the script first) so the conversation is titled `[SRES-N] <short issue title>` and tagged `["linear", "SRES-N"]` for instant `Ctrl+K` / `Cmd+K` lookup in Antigravity. The `SessionStart` hook already sets `tags: ["linear", "SRES-N"]` on matching branches; this script also sets the display title.
 3. **Surface the issue in the Side Panel**:
    - Create a user-facing Markdown artifact `<artifactDir>/SRES-N.md` (`UserFacing: true`, `RequestFeedback: false`) summarizing status, priority, branch name, description, acceptance criteria, related issues, key comments, and the clickable Linear URL (`https://linear.app/sres/issue/SRES-N`). This pins the issue in the Overview panel and lets the user highlight requirements and attach inline **Comments** to steer work.
    - **Option 4.C (Built-in Browser tab)**: When the user wants the live Linear UI beside the chat (or asks to open the issue in the side panel), open `https://linear.app/sres/issue/SRES-N` via the `browser` subagent so the live Linear page stays open in a Side Panel browser tab.
