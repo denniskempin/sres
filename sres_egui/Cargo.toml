@@ -8,9 +8,9 @@ publish = false
 
 [dependencies]
 anyhow = "1.0"
-eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
-egui = "0.36"
-egui_extras = { version = "0.36", default-features = false, features = ["image"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui = "0.38"
+egui_extras = { version = "0.38", default-features = false, features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1.0"
 sres_emulator = { version = "0.1.0", path = "../sres_emulator" }
@@ -23,12 +23,10 @@ wasm-bindgen-futures = "0.4"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-cgl = "0.3"
-libloading = "0.8"
-
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-glutin = { version = "0.32", default-features = false, features = ["egl"] }
+[dev-dependencies]
+# Upstream crates.io egui_software_backend only supports up to egui 0.34; pin AlexanderSchuetz97's
+# fork for egui 0.38 support until an egui 0.38+ release is published on crates.io.
+egui_software_backend = { git = "https://github.com/AlexanderSchuetz97/egui_software_backend", rev = "0e55dfbc33da1a73bcab98fc38410956c421d7d1", default-features = false, features = ["std"] }
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = ['-O4']

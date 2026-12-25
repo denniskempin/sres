@@ -40,6 +40,15 @@ url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/
 [imports.zcash.criteria-map]
 safe-to-run = "ai-safe-to-run"
 
+[policy.constify]
+audit-as-crates-io = true
+
+[policy.egui-wgpu]
+audit-as-crates-io = false
+
+[policy.egui_software_backend]
+audit-as-crates-io = true
+
 [policy.sres_egui]
 audit-as-crates-io = false
 criteria = "ai-safe-to-run"
@@ -49,3 +58,6 @@ dev-criteria = "ai-safe-to-run"
 audit-as-crates-io = false
 criteria = "ai-safe-to-run"
 dev-criteria = "ai-safe-to-run"
+
+[policy."windows-sys:0.101.0"]
+audit-as-crates-io = false

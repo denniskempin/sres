@@ -15,6 +15,12 @@ criteria = "ai-safe-to-run"
 version = "0.24.1"
 notes = "Reviewed (0 sinks verified): Pure `#![no_std]` accessibility tree schema and 2D geometry crate (`build = false`) with zero capability sinks and no unsafe or platform I/O code."
 
+[[audits.accesskit]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+delta = "0.24.1 -> 0.25.2"
+notes = "Reviewed (0 sinks verified): Delta updates MSRV to 1.87 (`build = false`), switches PropertyValue storage to String/Vec with clone_from buffer reuse, compares properties by PropertyId, adds html_id and tree_id JSON schema support, and avoids disclosing password input contents; no unsafe or capability sinks."
+
 [[audits.ahash]]
 who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
@@ -38,6 +44,12 @@ who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
 version = "3.6.1"
 notes = "Reviewed (6 sinks verified): Cross-platform OS clipboard wrapper (`NSPasteboard`, Windows clipboard APIs, X11, Wayland) with `build = false` and a benign local leak-check helper script `tools/run_with_leaks.sh`. All 6 sinks are normal backend selection, Windows CF_HDROP path resolution, test fixture setup, and a Linux clipboard-daemon example."
+
+[[audits.arboard]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+delta = "3.6.1 -> 3.7.0"
+notes = "Reviewed (0 new sinks verified): Delta (`build = false`) bumps wl-clipboard-rs to 0.9.3 and windows-sys upper bound to <0.62.0, adds Linux wait_once() (Wayland ServeRequests::Only(1) and X11 Condvar) with examples/wait-once.rs, uses CRLF in URI lists, and returns Error::ConversionFailure instead of unwrapping CGImageCreate on macOS."
 
 [[audits.arrayvec]]
 who = "Hydrogen Swarm (AI-assisted)"
@@ -93,6 +105,12 @@ criteria = "ai-safe-to-run"
 version = "2.5.0"
 notes = "Reviewed (2 sinks verified): Verified Cargo.toml (no build.rs) and all 10 source, test, and bench files; lock-free MPMC queue using standard atomics and a stack-local x86 lock not instruction as a SeqCst fence optimization."
 
+[[audits.constify]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.0.1@git:0e55dfbc33da1a73bcab98fc38410956c421d7d1"
+notes = "Reviewed (0 sinks verified): Full review of Cargo.toml (no build.rs), src/lib.rs, and tests/mod.rs confirms a pure proc-macro crate (proc-macro2/quote/syn) specializing #[constify] bool parameters into const generics with no side effects or unsafe code."
+
 [[audits.core-graphics]]
 who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
@@ -135,11 +153,35 @@ criteria = "ai-safe-to-run"
 delta = "1.2.0 -> 1.2.1"
 notes = "Reviewed (0 sinks verified): Delta consolidates trait bounds on downcast_arc in src/lib.rs to satisfy Clippy, updates docs/CI, and retains #![deny(unsafe_code)]."
 
+[[audits.egui_software_backend]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.0.4@git:0e55dfbc33da1a73bcab98fc38410956c421d7d1"
+notes = 'Reviewed (4 SIMD modules verified): CPU software rasterizer for egui with no build.rs and workspace `unsafe_code = "deny"`. Zero network, process, env, fs, FFI, or constructor sinks in src/; all unsafe code is confined to runtime-detected AVX2/SSE4.1/NEON pixel blending in src/color/.'
+
 [[audits.either]]
 who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
 delta = "1.16.0 -> 1.19.0"
 notes = "Reviewed (0 sinks verified): Delta adds is_left_or/is_right_or, Extend/FromIterator for (A, B), core::fmt trait impls via macro, and #[inline] annotations with corresponding tests and docs."
+
+[[audits.enum-map]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+delta = "2.7.3 -> 3.1.0"
+notes = "Reviewed (0 sinks verified): Verified Cargo.toml (build = false) and diff from 2.7.3 to 3.1.0; migrates to edition 2024, replaces Enum::LENGTH/EnumArray with GAT Enum::Array + Array trait, and adds optional bytemuck transparent wrapper impls with no I/O, process, network, env, or linker hooks."
+
+[[audits.enum-map-derive]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+delta = "0.17.0 -> 1.0.1"
+notes = "Reviewed (0 sinks verified): Verified Cargo.toml (build = false) and full src/ diff from 0.17.0 to 1.0.1; pure proc-macro crate updated for edition 2024, syn 3.0.2, and GAT Enum::Array codegen with no side effects."
+
+[[audits.equivalent]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "1.0.3"
+notes = "Reviewed (0 sinks verified): Full review of Cargo.toml (build = false, 0 dependencies) and src/lib.rs (119 lines); pure #![no_std] crate with no unsafe code defining only Equivalent and Comparable map-lookup traits."
 
 [[audits.errno]]
 who = "Hydrogen Swarm (AI-assisted)"
@@ -152,6 +194,18 @@ who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
 version = "0.2.7"
 notes = "Reviewed (29 sinks verified): Pure `#![deny(unsafe_code)]` CCITT Group 3/4 fax codec with `build = false` and no build hooks, constructor sections, or network/process behavior. All 29 sinks reside in integration tests and CLI examples reading/writing local image test vectors or user-supplied paths."
+
+[[audits.fearless_simd_macros]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.1.0"
+notes = 'Reviewed (0 sinks verified): Full review of Cargo.toml (build = false) and src/lib.rs (619 lines); pure #[simd] attribute proc-macro rewriting function bodies to fearless_simd::__fearless_simd_dispatch!. Only extern "C" grep hits are #[cfg(test)] unit test inputs.'
+
+[[audits.fixedbitset]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.5.9"
+notes = "Reviewed (0 sinks verified): Verified Cargo.toml (build = false), file tree, and capability/unsafe greps; pure #![no_std]-capable bitset collection whose unsafe blocks are limited to unchecked indexing, raw slice views, and SSE2/AVX/AVX2 bitwise SIMD intrinsics."
 
 [[audits.font-types]]
 who = "Hydrogen Swarm (AI-assisted)"
@@ -188,6 +242,18 @@ who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
 delta = "2.5.0 -> 2.7.1"
 notes = "Reviewed (0 sinks verified): Verified Cargo.toml, dossier, and full diff.patch: moves bfloat/binary16 implementations into submodules, updates arch intrinsics (aarch64/x86/loongarch64), adds zerocopy derives and slice/rand_distr helpers with no I/O, network, env, process, or ctor hooks."
+
+[[audits.harfrust]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.15.0"
+notes = "Reviewed (20 sinks verified): Pure Rust HarfBuzz text shaping library (`build = false`, 72 `.rs` files) with no runtime I/O, process, network, or constructor hooks. All 20 flagged sinks are `#[cfg(test)]`-only `include_bytes!` font fixtures and an `#[ignore]`d budget-calibration test reading `HARFRUST_BUDGET_FONTS`."
+
+[[audits.indexmap]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "2.15.0"
+notes = 'Reviewed (0 sinks verified): Verified Cargo.toml (build = false, unsafe_code = "deny"), file tree, and capability/unsafe greps; pure #![no_std]-capable ordered hash map/set with only narrow slice/pointer unsafe blocks and no I/O, process, network, env, or linker hooks.'
 
 [[audits.intbits]]
 who = "Hydrogen Swarm (AI-assisted)"
@@ -255,6 +321,24 @@ criteria = "ai-safe-to-run"
 version = "0.8.1"
 notes = "Reviewed (9 sinks verified): Verified Cargo.toml (build=false), src/lib.rs, math/conversion module layout, and all 9 fs sinks. Pure ICC color management library with no unsafe outside opt-in SIMD modules and all fs::read calls confined to #[cfg(test)] unit tests."
 
+[[audits.nom]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "8.0.0"
+notes = "Reviewed (0 sinks verified): Pure byte/string parser combinator crate (`build = false`, only `memchr` dependency) with no network, filesystem, process, env, or linker/constructor sinks. Only `include_str!` is rustdoc-only for `doc/nom_recipes.md`, and `unsafe` in `src/traits.rs` is strictly `get_unchecked` char-boundary slicing."
+
+[[audits.os_pipe]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "1.2.4"
+notes = "Reviewed (4 sinks verified): Cross-platform OS pipe wrapper (`build = false`) using `libc::pipe2`/`pipe`+`fcntl` on Unix and `CreatePipe` on Windows, wrapping fds/handles in `std::fs::File` with `Into<Stdio>` impls. `std::process::Command` and `std::env::args_os` are confined to `#[cfg(test)]` and the test helper binary `src/bin/swap.rs`."
+
+[[audits.petgraph]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.8.3"
+notes = "Reviewed (0 sinks verified): Pure graph data structures and algorithms crate (`build = false`) with zero runtime capability sinks in `src/` (only a commented doc snippet in `src/lib.rs`; `std::fs::File` and `include_str!` are limited to `tests/iso.rs`). `unsafe` usage in `src/` is strictly `IndexType` impls and unchecked indexing."
+
 [[audits.polling]]
 who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
@@ -279,17 +363,35 @@ criteria = "ai-safe-to-run"
 delta = "1.2.3 -> 2.0.1"
 notes = "Reviewed (2 sinks verified): Delta updates the macro crate to Rust 2018 edition, replaces Error::cause with Error::source, and updates tests and examples; no malicious code or build scripts."
 
+[[audits.read-fonts]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.46.0"
+notes = "Reviewed (38 sinks verified): Pure Rust OpenType/font table parser (`build = false`, 249 `.rs` files) with no runtime filesystem, network, process, env, or constructor hooks. Flagged sinks are a `std::fs::read` doc example in `src/lib.rs` and PostScript charstring outline `Command` enum/test helpers in `src/ps/charstring.rs`."
+
 [[audits.self_cell]]
 who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
 version = "1.3.0"
 notes = "Reviewed (0 sinks verified): Verified Cargo.toml (no build.rs) and both src/lib.rs and src/unsafe_self_cell.rs; pure no_std + alloc macro and pointer/atomic helpers for heap-allocated self-referential structs."
 
+[[audits.send_wrapper]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.6.0"
+notes = "Reviewed (6 unsafe sites verified): Full review of Cargo.toml (no build.rs) and src/{lib,futures}.rs; ThreadId-checked wrapper for moving !Send values across threads with unsafe limited to Send/Sync impls, ManuallyDrop::take/drop, and Pin::map_unchecked_mut, and zero I/O, process, env, network, or FFI sinks."
+
 [[audits.simd-adler32]]
 who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
 delta = "0.3.7 -> 0.3.10"
 notes = "Reviewed (0 sinks verified): Delta implements ARM NEON Adler-32 acceleration in src/imp/neon.rs, refines wasm cfg gates and nightly feature attributes, and updates test dev-dependencies."
+
+[[audits.skrifa]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.49.0"
+notes = "Reviewed (11 sinks verified): Pure Rust font metadata and glyph outline scaling library (`build = false`, 88 `.rs` files) with no runtime I/O, process, network, or constructor hooks. Flagged sinks are a CFF outline `Command` enum/comments in `src/outline/cff/` and optional `SKRIFA_PARITY_CORPUS` font-reading integration tests in `tests/glyf*_parity.rs`."
 
 [[audits.slotmap]]
 who = "Hydrogen Swarm (AI-assisted)"
@@ -309,6 +411,12 @@ criteria = "ai-safe-to-run"
 delta = "0.3.2 -> 0.2.2"
 notes = "Reviewed (0 sinks verified): Verified Cargo.toml, dossier, and full diff.patch: downgrade delta removing 0.3.x borsh/SmolStrBuilder/AsRef additions and restoring 0.2.2 Writer and new_inline_from_ascii APIs; no build script or suspicious sinks."
 
+[[audits.stable_deref_trait]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "1.2.1"
+notes = "Reviewed (0 sinks verified): Minimal `#![no_std]` marker trait crate (`build = false`, 1 `.rs` file, 0 dependencies) defining `StableDeref` and `CloneStableDeref` with zero capability sinks."
+
 [[audits.strum]]
 who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
@@ -321,11 +429,29 @@ criteria = "ai-safe-to-run"
 delta = "0.27.2 -> 0.28.0"
 notes = "Dual-reviewed (functional + red-team, 0 sinks verified): Delta updates MSRV to 1.71, refactors macro token generation for EnumDiscriminants and EnumString, and adds #[automatically_derived] with no I/O, env, or process usage."
 
+[[audits.synstructure]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.14.0"
+notes = "Reviewed (0 sinks verified): Pure proc-macro helper library (`build = false`, 2 `.rs` files) built on `proc-macro2`, `quote`, and `syn` for custom derive generation with zero capability sinks."
+
+[[audits.tree_magic_mini]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "3.2.2"
+notes = "Reviewed (4 sinks verified): MIME type detection crate (`build = false`) with no writes, network, process execution, or constructor hooks. `src/fdo_magic/builtin/runtime.rs` reads `TREE_MAGIC_DIR`/`XDG_DATA_DIRS`/`XDG_DATA_HOME`/`HOME` and loads freedesktop MIME DB files (`magic`, `aliases`, `subclasses`) read-only; `src/lib.rs` and checkers perform read-only `File::open`/reads on caller-provided targets."
+
 [[audits.unicode-general-category]]
 who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
 version = "1.1.0"
 notes = "Dual-reviewed (functional + red-team, 4 sinks verified): Read build.rs, Cargo.toml, and all src/ files; build.rs compiles static Unicode GeneralCategory lookup tables from src/tables.rs and writes category.rs solely inside OUT_DIR."
+
+[[audits.unicode-properties]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.1.5"
+notes = "Reviewed (0 sinks verified): Verified Cargo.toml (build = false, 0 dependencies), src/lib.rs, and src/tables.rs; pure #![no_std] crate with zero unsafe code providing static Unicode 18.0.0 General_Category and Emoji lookup tables."
 
 [[audits.uuid]]
 who = "Hydrogen Swarm (AI-assisted)"
@@ -338,6 +464,12 @@ who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
 delta = "0.9.4 -> 0.9.5"
 notes = "Dual-reviewed (functional + red-team, 0 sinks verified): Delta only bumps version to 0.9.5 and adds doc comments on feature detection in src/lib.rs and src/channel.rs with no functional code changes."
+
+[[audits.wl-clipboard-rs]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.9.5"
+notes = "Reviewed (4 sinks verified): Wayland clipboard IPC crate (`build = false`, `#![deny(unsafe_code)]` in lib) with optional `dlopen` feature forwarding to `wayland-backend/dlopen`. Verified `XDG_RUNTIME_DIR` + `UnixStream` compositor socket connection (`src/common.rs`, `src/utils.rs`), `File::from(fd)` + `rustix::fs::fcntl_setfl` for Wayland clipboard fd transfer (`src/copy.rs`), and `rustix::event::poll`/wakeup pipe write (`src/watch.rs`)."
 
 [[audits.x11-dl]]
 who = "Hydrogen Swarm (AI-assisted)"
@@ -374,6 +506,30 @@ who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
 version = "0.8.29"
 notes = "Dual-reviewed (functional + red-team, 2 sinks verified): Verified Cargo.toml (build = false), lib.rs (#![forbid(unsafe_code)]), and the optional xml-analyze binary; pure Rust XML parser/emitter with no malicious build-time or runtime behavior."
+
+[[audits.yoke]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.8.4"
+notes = "Reviewed (0 sinks verified): Pure `#![no_std]` zero-copy self-referential data abstraction (`build = false`, 12 `.rs` files) with zero capability sinks and no I/O, process, network, env, or constructor hooks."
+
+[[audits.yoke-derive]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.8.4"
+notes = 'Reviewed (4 sinks verified): Pure proc-macro crate (`build = false`, 4 `.rs` files) deriving `Yokeable` via `syn`/`quote`/`synstructure`. All 4 flagged sinks are `extern "C" fn(...)` type signatures in `examples/yoke_derive.rs` testing variadic function pointer derives.'
+
+[[audits.zerofrom]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.1.8"
+notes = "Reviewed (0 sinks verified): Minimal `#![no_std]` crate (`build = false`, 3 `.rs` files) defining the `ZeroFrom` trait and standard-type impls with zero capability sinks."
+
+[[audits.zerofrom-derive]]
+who = "Antigravity Subagent (AI-assisted)"
+criteria = "ai-safe-to-run"
+version = "0.1.8"
+notes = "Reviewed (0 sinks verified): Pure proc-macro crate (`build = false`, 3 `.rs` files) deriving `ZeroFrom` via `syn`/`quote`/`synstructure` with zero capability sinks."
 
 [[audits.zune-core]]
 who = "Hydrogen Swarm (AI-assisted)"

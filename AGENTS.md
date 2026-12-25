@@ -120,7 +120,7 @@ Each module and test directory under `sres_emulator/` and `sres_egui/src` has it
 ## Environment Gotchas
 
 - **Nightly Rust**: Required. `rust-toolchain.toml` specifies channel.
-- **Dev container**: `.devcontainer/` (DevPod / Dev Containers) provides the `rust-toolchain.toml` toolchain, `cargo-nextest`, `cargo-deny`, `cargo-vet`, `trunk`, Linux GUI/audio libraries, and Mesa llvmpipe/lavapipe for GPU-less `egui_kittest` snapshots. Persists `/cargo`, `/target`, and `/home/dev/.gemini` in named volumes. Outside the container on Linux, `apt install libasound2-dev libxkbcommon-x11-0`.
+- **Dev container**: `.devcontainer/` (DevPod / Dev Containers) provides the `rust-toolchain.toml` toolchain, `cargo-nextest`, `cargo-deny`, `cargo-vet`, `trunk`, and Linux GUI/audio libraries (widget snapshots use `egui_software_backend` and need no GPU). Persists `/cargo`, `/target`, and `/home/dev/.gemini` in named volumes. Outside the container on Linux, `apt install libasound2-dev libxkbcommon-x11-0`.
 - **Binary test assets**: `.sfc`, `.xz`, `.png`, `.wav` are committed directly to git (LFS was removed in `309c47b`). Missing files fail the test; Cargo does not reassemble.
 - **bass**: Assembler for committed test ROM sources (`arch snes.cpu` / `arch snes.smp`). Test drivers load `.sfc` only.
 - **cargo-deny / cargo-vet**: `deny.toml` checks advisories, licenses, bans, and sources (`cargo deny check`); `supply-chain/` tracks `safe-to-run` crate audits (`cargo vet --locked`).

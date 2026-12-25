@@ -200,7 +200,7 @@ impl PpuSpritesWidget {
 
                     row.col(|ui| {
                         let tex = &self.sprite_thumbnails[sprite_id];
-                        let tex_size = tex.size_vec2();
+                        let tex_size = tex.resolution_vec2();
                         let max_dim = tex_size.x.max(tex_size.y).max(1.0);
                         let scale = SPRITE_THUMBNAIL_SIZE / max_dim;
                         let display_size = Vec2::new(tex_size.x * scale, tex_size.y * scale);
@@ -286,7 +286,7 @@ impl PpuVramWidget {
             }
         });
 
-        let tex_size = self.vram_texture.size_vec2();
+        let tex_size = self.vram_texture.resolution_vec2();
         let display_size = tex_size * VRAM_TILE_SCALE;
 
         egui::ScrollArea::vertical()
@@ -310,7 +310,7 @@ impl PpuVramWidget {
                             egui::Tooltip::always_open(
                                 ui.ctx().clone(),
                                 ui.layer_id(),
-                                egui::Id::new("vram_tile_tooltip"),
+                                egui::Id::unique("vram_tile_tooltip"),
                                 egui::PopupAnchor::Pointer,
                             )
                             .show(|ui| {
