@@ -255,6 +255,12 @@ criteria = "ai-safe-to-run"
 version = "0.8.1"
 notes = "Reviewed (9 sinks verified): Verified Cargo.toml (build=false), src/lib.rs, math/conversion module layout, and all 9 fs sinks. Pure ICC color management library with no unsafe outside opt-in SIMD modules and all fs::read calls confined to #[cfg(test)] unit tests."
 
+[[audits.pin-project-lite]]
+who = "Gemini Flash (AI-assisted)"
+criteria = "ai-safe-to-run"
+delta = "0.2.17 -> 0.2.19"
+notes = "Reviewed (0 sinks verified): Changes are limited to declarative macro soundness checks, dev-dependency/test updates, and documentation with no build script, runtime dependencies, or capability sinks."
+
 [[audits.polling]]
 who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
@@ -284,6 +290,30 @@ who = "Hydrogen Swarm (AI-assisted)"
 criteria = "ai-safe-to-run"
 version = "1.3.0"
 notes = "Reviewed (0 sinks verified): Verified Cargo.toml (no build.rs) and both src/lib.rs and src/unsafe_self_cell.rs; pure no_std + alloc macro and pointer/atomic helpers for heap-allocated self-referential structs."
+
+[[audits.serde]]
+who = "Gemini Flash (AI-assisted)"
+criteria = "ai-safe-to-run"
+delta = "1.0.229 -> 1.0.230"
+notes = "Reviewed (0 sinks verified): MSRV bump to Rust 1.71, removal of legacy compiler cfg flags and unstable never_type attr, and minor idiomatic cleanups with no capability sinks."
+
+[[audits.serde_core]]
+who = "Gemini Flash (AI-assisted)"
+criteria = "ai-safe-to-run"
+delta = "1.0.229 -> 1.0.230"
+notes = "Reviewed (0 sinks verified): Version bump to 1.0.230 raising MSRV to 1.71, removing legacy rustc cfg fallbacks in build.rs and src, adopting inline format args/let-else, and removing the unstable never_type cfg_attr with no new capability sinks."
+
+[[audits.serde_derive]]
+who = "Gemini Flash (AI-assisted)"
+criteria = "ai-safe-to-run"
+delta = "1.0.229 -> 1.0.230"
+notes = "Reviewed (0 sinks verified): Bumps version/docs/lockfile/README and removes #[automatically_derived] from generated inherent impl blocks in src/de.rs and src/ser.rs; no capability sinks or unsafe behavior introduced."
+
+[[audits.serde_json]]
+who = "Gemini Flash (AI-assisted)"
+criteria = "ai-safe-to-run"
+delta = "1.0.154 -> 1.0.157"
+notes = "Reviewed (4 sinks verified): Hardens RawValue deserialization validation and nesting checks, fixes bool map-key error slicing and arbitrary-precision float deserialization, buffers Value Display formatting, and writes only generated private test helper modules to OUT_DIR in build.rs."
 
 [[audits.simd-adler32]]
 who = "Hydrogen Swarm (AI-assisted)"
