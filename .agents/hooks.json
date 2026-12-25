@@ -1,0 +1,11 @@
+{
+  "linear-branch-context": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./hooks/linear_session_start.sh",
+        "timeout": 5
+      }
+    ]
+  }
+}

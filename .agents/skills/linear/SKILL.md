@@ -1,15 +1,15 @@
 ---
 name: linear
-description: "How this project uses Linear: SRES team, SRES-N identifiers, comments, status, and MCP tools. Use when the user mentions Linear, SRES-N, or posting on an issue. Do not use to review a diff (code-review), author AGENTS.md (write-agents-docs), retro a conversation (agent-retro), or run housekeeping (health-audit)."
+description: "How this project uses Linear: SRES team, SRES-N identifiers, linear_linear MCP tools, issue workflows, Antigravity conversation sync, side-panel issue display, and plan/walkthrough sync. Use when the user mentions Linear, SRES-N, starting work on an issue, posting on an issue, or changing issue status. Do not use to review a diff (code-review), author AGENTS.md (write-agents-docs), retro a conversation (agent-retro), or run housekeeping (health-audit)."
 ---
 
 # Linear
 
-Project facts for talking to Linear. Git, tests, and unimplemented-hardware policy live in root `AGENTS.md`. Do not restate those.
+Project facts and end-to-end Antigravity workflow for Linear. Git, tests, and unimplemented-hardware policy live in root `AGENTS.md`. Do not restate those.
 
 ## When
 
-Use when the user mentions Linear, `SRES-N`, posting a comment on an issue, or changing issue status.
+Use when the user mentions Linear, `SRES-N`, starting work on an issue, posting a plan/update/comment on an issue, or changing issue status.
 
 Do not use to review a PR (`code-review`), write `AGENTS.md` (`write-agents-docs`), retro a conversation (`agent-retro`), or run housekeeping (`health-audit`).
 
@@ -21,39 +21,79 @@ Do not use to review a PR (`code-review`), write `AGENTS.md` (`write-agents-docs
 | Team | **SRES** |
 | Issue id | **`SRES-N`** (example: `SRES-5`) |
 | Old prefix | `SRE-N` still resolves; normalize to `SRES-N` and write that |
-
-`get_issue` returns `id` as `SRES-N` and `gitBranchName` like `denniskempin/sres-5-…`. Prefer that branch name when creating a work branch.
+| Issue URL | `https://linear.app/sres/issue/SRES-N` |
 
 Statuses: `Backlog`, `Todo`, `In Progress`, `In Review`, `Done`, `Canceled`, `Duplicate`.
 
-## Tools
+## Tools (`linear_linear` MCP)
 
-1. Use the configured Linear MCP server tools (authenticate if prompted).
-2. Linear attachments can 404; confirm PRs with `gh` / GitHub REST when needed.
+Use the configured `linear_linear` MCP server tools (authenticate in Plugins Manager if prompted). Do not guess field names for `selectByType`—call `DescribeEntityTypes` first if unsure. Linear attachments can 404; confirm PRs with `gh` / GitHub REST when needed.
 
 | Tool | Use |
 |------|-----|
-| `get_issue` | Fetch by `SRES-N`. Pass `includeRelations` when scope vs related issues matters. |
-| `list_comments` | Issue discussion. Oldest-first when reconstructing history. |
-| `list_issues` | Search the SRES team. |
-| `save_comment` | New top-level comment. Markdown, literal newlines. |
-| `save_issue` | Status, `links`, `relatedTo`. Do **not** overwrite the description unless the user asked. |
+| `RetrieveEntities` | Fetch issue by `{"type": "Issue", "id": "SRES-N"}` (or Linear URL). Use `selectByType.Issue` for description, comments, relations, branch name, attachments, and UUID. |
+| `ListIssues` / `SearchEntities` | Search or browse the SRES team queue. |
+| `PostComment` | New top-level comment (`target: {"type": "Issue", "id": "<issue-uuid>"}`). Markdown, literal newlines. Supports collapsible `>>> Title` / `+++ Title` sections and GitHub `[!NOTE]` callouts. |
+| `CreateDocument` / `UpdateDocument` / `ListDocuments` | Attach or update an implementation plan document under the issue (`parent: {"type": "Issue", "id": "SRES-N"}`). |
+| `UpdateIssue` | Status (`state: {"name": "In Progress"}`), `links` (append-only), `issueRelations`, `labels`. Requires issue UUID. Do **not** overwrite `description` unless the user asked. |
+| `PrepareFileUpload` + `CreateAttachmentFromUpload` | Upload visual evidence (e.g., PPU golden `.png` diffs or UI screenshots) to the issue's Resources. |
 
-## Comments and status
+## Issue Lifecycle Workflow
+
+### 1. Starting Work on `SRES-N`
+
+1. **Fetch full context**: Call `RetrieveEntities` for `SRES-N` (and `ListDocuments` for `parent: {"type": "Issue", "id": "SRES-N"}` to check for an existing plan doc). Read comments oldest-first when reconstructing history.
+2. **Rename & tag this conversation**: Run [scripts/tag_conversation.sh](./scripts/tag_conversation.sh) `SRES-N "<short issue title>"` so the conversation is titled `[SRES-N] <short issue title>` and tagged `["linear", "SRES-N"]` for instant `Ctrl+K` / `Cmd+K` lookup in Antigravity.
+3. **Surface the issue in the Side Panel**:
+   - Create a user-facing Markdown artifact `<artifactDir>/SRES-N.md` (`UserFacing: true`, `RequestFeedback: false`) summarizing status, priority, branch name, description, acceptance criteria, related issues, key comments, and the clickable Linear URL (`https://linear.app/sres/issue/SRES-N`). This pins the issue in the Overview panel and lets the user highlight requirements and attach inline **Comments** to steer work.
+   - **Option 4.C (Built-in Browser tab)**: When the user wants the live Linear UI beside the chat (or asks to open the issue in the side panel), open `https://linear.app/sres/issue/SRES-N` via the `browser` subagent so the live Linear page stays open in a Side Panel browser tab.
+4. **Branch & status**: Prefer the issue's `gitBranchName` when creating a work branch from `origin/main`. Set issue status to `In Progress` via `UpdateIssue` when starting implementation.
+
+### 2. Syncing Plans to Linear
+
+When an implementation plan is drafted or approved for `SRES-N`:
+- Attach or update a Linear sub-document on the issue via `CreateDocument` (or `UpdateDocument` if one already exists under `ListDocuments`) with `parent: {"type": "Issue", "id": "SRES-N"}` and title `Implementation Plan (SRES-N)`.
+- Keep the plan concise: goal, affected modules, key design choices, and verification strategy.
+- Include the **Session Footer** (below) at the bottom of the document.
+
+### 3. Syncing Progress & Completed Work to Linear
+
+After implementing and verifying changes:
+- Post a **new top-level** comment via `PostComment` summarizing what changed (commits/files), verification results (`./check-all.sh` / tests in a collapsible `+++ Verification` block), and any remaining follow-ups or caveats.
+- If visual diffs or screenshots were produced (e.g., PPU `.png` output), upload them with `PrepareFileUpload` + `CreateAttachmentFromUpload` when helpful.
+- Append a one-click handoff link via `UpdateIssue.links` when useful:
+  - Title: `Continue SRES-N in Antigravity`
+  - URL: `antigravity://open?prompt=Continue%20work%20on%20SRES-N`
+- Update status to `In Review` once pushed / PR opened. Never set `Done` before the PR is merged.
+
+### Session Footer (Include in Linear Comments & Plan Docs)
+
+Include a compact footer on agent-posted comments and plan documents using `$ANTIGRAVITY_CONVERSATION_ID` (available in the shell environment):
+
+```markdown
+---
+**Antigravity Session**: `[SRES-N] <title>` · ID `<conversation-id>`
+- Find in Antigravity: `Ctrl+K` / `Cmd+K` → `SRES-N`
+- CLI resume: `agy --conversation=<conversation-id>`
+```
+
+## Comments and Status Rules
 
 - Post a **new top-level** comment. Do not reply to the "This thread is for an agent session" stub.
-- Do not edit the issue description to store a plan or progress; comment instead.
-- `relatedTo` and `links` are append-only. Related issues own their own scope unless the user says otherwise.
-- Set status only when the user asked, or when it is an obvious match (starting work → `In Progress`; PR opened → `In Review`; user said the work is done and the PR is merged → `Done`). Do not set `Canceled` or `Duplicate` unless asked. Do not set `Done` before the PR is merged.
+- Do not edit the issue `description` to store a plan or progress; use `CreateDocument` / `PostComment` instead.
+- `issueRelations` and `links` are append-only. Related issues own their own scope unless the user says otherwise.
+- Set status only when the user asked, or when it is an obvious match (starting work → `In Progress`; PR opened → `In Review`; user confirmed the PR is merged → `Done`). Do not set `Canceled` or `Duplicate` unless asked.
 
 ## Gotchas
 
 - Identifier is `SRES-N`. `SRE-N` is an alias only; always record and write `SRES-N`.
+- `UpdateIssue` and `PostComment` expect the issue's **UUID** (`id`), while `RetrieveEntities` and `CreateDocument.parent` accept `SRES-N`.
 - `gh` GraphQL `pr view` can 500 when REST works.
-- Do not paste secrets into Linear.
+- Do not paste secrets or tokens into Linear.
 
 ## Pointers
 
-- Root `AGENTS.md` — git from `origin/main`, delete head after merge, `gh` read-only
+- Root `AGENTS.md` — git from `origin/main`, delete head after merge, `(SRES-N)` commit links
 - [../code-review/SKILL.md](../code-review/SKILL.md) — PR/diff review
-- Linear: `get_issue`, `list_comments`, `save_comment`, `save_issue`
+- [../../rules/linear-sync.md](../../rules/linear-sync.md) — standing Linear sync invariants
+- [../../hooks.json](../../hooks.json) — `SessionStart` branch detector for `SRES-N`
