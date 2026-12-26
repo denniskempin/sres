@@ -144,11 +144,26 @@ class TargetRef:
 
 
 @dataclass
+class DecisionOption:
+    id: str
+    title: str
+    summary: str = ""
+    recommended: bool = False
+    pros: list[str] = field(default_factory=list)
+    cons: list[str] = field(default_factory=list)
+    flip_impact: str = ""
+
+
+@dataclass
 class Decision:
     id: str
     title: str
     default: str
     alternative: str
+    tags: list[str] = field(default_factory=list)
+    context: str = ""
+    affects: list[str] = field(default_factory=list)
+    options: list[DecisionOption] = field(default_factory=list)
 
 
 @dataclass
@@ -236,14 +251,58 @@ def parse_targets(raw: str, repo: Path) -> list[TargetRef]:
     return targets
 
 
+def _split_list_items(raw: str) -> list[str]:
+    parts = [strip_md_inline(p.strip()) for p in re.split(r";\s*", raw) if p.strip()]
+    return [p for p in parts if p]
+
+
+def _split_option_head(body: str) -> tuple[str, str]:
+    body = body.strip()
+    m = re.match(r"^\*\*([^*]+)\*\*\s*(?:[—–-]|:)\s*(.+)$", body)
+    if m:
+        return strip_md_inline(m.group(1)), strip_md_inline(m.group(2))
+    m = re.match(r"^\*\*([^*]+)\*\*\s*$", body)
+    if m:
+        return strip_md_inline(m.group(1)), ""
+    m = re.match(r"^([^—–]+?)\s+[—–]\s+(.+)$", body)
+    if m:
+        return strip_md_inline(m.group(1)), strip_md_inline(m.group(2))
+    return strip_md_inline(body), ""
+
+
 def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
     plan = ParsedPlan()
     lines = md_text.splitlines()
     section = ""
     subsection = ""
     current_step: Step | None = None
+    current_decision: Decision | None = None
+    current_option: DecisionOption | None = None
     in_delta_quote = False
     decision_rows: list[str] = []
+
+    def finish_option() -> None:
+        nonlocal current_option
+        if current_decision is not None and current_option is not None:
+            current_decision.options.append(current_option)
+            current_option = None
+
+    def finish_decision() -> None:
+        nonlocal current_decision
+        finish_option()
+        if current_decision is not None:
+            rec = next((o for o in current_decision.options if o.recommended), None)
+            alts = [o for o in current_decision.options if o is not rec]
+            if rec:
+                current_decision.default = f"{rec.title} — {rec.summary}" if rec.summary else rec.title
+            if alts:
+                a0 = alts[0]
+                alt_txt = f"{a0.title} — {a0.summary}" if a0.summary else a0.title
+                if a0.flip_impact:
+                    alt_txt += f" Flip impact: {a0.flip_impact}"
+                current_decision.alternative = alt_txt
+            plan.decisions.append(current_decision)
+            current_decision = None
 
     def finish_step() -> None:
         nonlocal current_step
@@ -279,6 +338,7 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
             in_delta_quote = False
 
         if stripped.startswith("## "):
+            finish_decision()
             finish_step()
             h = stripped[3:].strip()
             if re.search(r"\bL0\b|review header", h, re.IGNORECASE):
@@ -291,6 +351,7 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
             continue
 
         if stripped.startswith("### "):
+            finish_decision()
             h = stripped[4:].strip()
             if section == "L0":
                 finish_step()
@@ -320,7 +381,91 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
                 continue
 
         if section == "L0" and subsection == "decisions":
-            if stripped.startswith("|") and stripped.endswith("|"):
+            if stripped.startswith("#### "):
+                finish_decision()
+                dh = stripped[5:].strip()
+                dm = re.match(r"^(D\d+)\s*(?::|—|–|-)\s*(.+)$", dh, re.IGNORECASE)
+                if dm:
+                    did = dm.group(1).upper()
+                    drest = dm.group(2).strip()
+                else:
+                    did = f"D{len(plan.decisions) + 1}"
+                    drest = dh
+                dtags: list[str] = []
+                while True:
+                    tm = re.search(r"\s*`?\[([A-Za-z][A-Za-z0-9 _/-]*)\]`?\s*$", drest)
+                    if not tm:
+                        break
+                    dtags.insert(0, tm.group(1).strip())
+                    drest = drest[: tm.start()].strip()
+                current_decision = Decision(
+                    id=did,
+                    title=strip_md_inline(drest),
+                    default="",
+                    alternative="",
+                    tags=dtags,
+                )
+                continue
+
+            if current_decision is not None:
+                is_indented = len(line) - len(line.lstrip()) >= 2
+                om = (
+                    re.match(r"^[-*]\s+\*\*Option\s+([A-Za-z0-9]+)(?:\s*\(([^)]*)\))?\*\*\s*:\s*(.+)$", stripped, re.IGNORECASE)
+                    if not is_indented
+                    else None
+                )
+                if om:
+                    finish_option()
+                    oid = om.group(1).upper()
+                    qual = (om.group(2) or "").lower()
+                    is_rec = "recommend" in qual or "default" in qual
+                    otitle, osummary = _split_option_head(om.group(3))
+                    current_option = DecisionOption(
+                        id=oid,
+                        title=otitle,
+                        summary=osummary,
+                        recommended=is_rec,
+                    )
+                    continue
+
+                if is_indented and current_option is not None:
+                    sm = re.match(r"^[-*]\s+\*\*([^*]+)\*\*\s*:\s*(.+)$", stripped)
+                    if sm:
+                        skey = sm.group(1).strip().lower()
+                        sval = sm.group(2).strip()
+                        if skey in ("pros", "pro", "upside", "upsides"):
+                            current_option.pros.extend(_split_list_items(sval))
+                        elif skey in ("cons", "con", "trade-off", "trade-offs", "tradeoff", "tradeoffs", "downside", "downsides"):
+                            current_option.cons.extend(_split_list_items(sval))
+                        elif skey in ("flip impact", "flip", "if chosen", "if selected"):
+                            current_option.flip_impact = strip_md_inline(sval)
+                        continue
+                    if stripped.startswith(("- ", "* ")):
+                        item_txt = strip_md_inline(stripped[2:].strip())
+                        if current_option.cons:
+                            current_option.cons.append(item_txt)
+                        else:
+                            current_option.pros.append(item_txt)
+                        continue
+
+                if not is_indented:
+                    fm = re.match(r"^[-*]\s+\*\*([^*]+)\*\*\s*:\s*(.+)$", stripped)
+                    if fm:
+                        fkey = fm.group(1).strip().lower()
+                        fval = fm.group(2).strip()
+                        if fkey in ("context", "why", "question"):
+                            current_decision.context = strip_md_inline(fval)
+                        elif fkey in ("affects", "steps", "impact"):
+                            nums = re.findall(r"(?:step[\s#-]*|#step-)(\d+)", fval, re.IGNORECASE)
+                            seen_a: set[str] = set()
+                            for n_str in nums:
+                                sid = f"step-{int(n_str)}"
+                                if sid not in seen_a:
+                                    seen_a.add(sid)
+                                    current_decision.affects.append(sid)
+                        continue
+
+            if current_decision is None and stripped.startswith("|") and stripped.endswith("|"):
                 decision_rows.append(stripped)
             continue
 
@@ -353,10 +498,11 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
             elif line.startswith(("  - ", "  * ")) and current_step.bullets:
                 current_step.bullets[-1] += " " + stripped[2:].strip()
 
+    finish_decision()
     finish_step()
 
-    # Parse Decisions pipe table
-    if len(decision_rows) >= 2:
+    # Legacy pipe-table fallback when no structured #### DN blocks were provided
+    if not plan.decisions and len(decision_rows) >= 2:
         data_rows = []
         for row in decision_rows:
             cells = [c.strip() for c in row.strip("|").split("|")]
@@ -370,9 +516,23 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
                 continue
             did = strip_md_inline(cells[0]) or f"D{idx}"
             dtitle = strip_md_inline(cells[1])
-            ddefault = strip_md_inline(cells[2])
-            dalt = strip_md_inline(cells[3]) if len(cells) >= 4 else ""
-            plan.decisions.append(Decision(id=did, title=dtitle, default=ddefault, alternative=dalt))
+            ddefault_raw = cells[2]
+            dalt_raw = cells[3] if len(cells) >= 4 else ""
+            ddefault = strip_md_inline(ddefault_raw)
+            dalt = strip_md_inline(dalt_raw)
+            opts: list[DecisionOption] = []
+            def_t, def_s = _split_option_head(ddefault_raw)
+            opts.append(DecisionOption(id="A", title=def_t, summary=def_s, recommended=True))
+            if dalt_raw:
+                flip_txt = ""
+                alt_body = dalt_raw
+                fm = re.search(r"(?:Flip\s+impact|Flip)\s*:\s*(.+)$", dalt_raw, re.IGNORECASE)
+                if fm:
+                    flip_txt = strip_md_inline(fm.group(1))
+                    alt_body = dalt_raw[: fm.start()].strip().rstrip(".")
+                alt_t, alt_s = _split_option_head(alt_body)
+                opts.append(DecisionOption(id="B", title=alt_t, summary=alt_s, recommended=False, flip_impact=flip_txt))
+            plan.decisions.append(Decision(id=did, title=dtitle, default=ddefault, alternative=dalt, options=opts))
 
     return plan
 
@@ -1076,7 +1236,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       layer: null,
       diffView: window.innerWidth < 768 ? "unified" : "split",
       verdict: "approve",
-      flipped: {},
+      selectedOption: {},
       notes: {},
       openMap: {},
       editingNote: null,
@@ -1618,14 +1778,43 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       </details>`;
     }
 
+    function getDefaultOption(d) {
+      const opts = d.options || [];
+      return opts.find(o => o.recommended) || opts[0] || null;
+    }
+
+    function getSelectedOption(d) {
+      const opts = d.options || [];
+      const chosenId = state.selectedOption[d.id];
+      return (chosenId ? opts.find(o => o.id === chosenId) : null) || getDefaultOption(d);
+    }
+
+    function isDecisionChanged(d) {
+      const def = getDefaultOption(d);
+      const sel = getSelectedOption(d);
+      return Boolean(def && sel && sel.id !== def.id);
+    }
+
+    function decisionTagBadge(tag) {
+      const t = tag.toLowerCase();
+      let cls = "badge-mech";
+      if (t.includes("hard to reverse") || t.includes("risk")) cls = "badge-risk";
+      else if (t.includes("arch") || t.includes("core") || t.includes("api")) cls = "badge-warn";
+      return `<span class="px-1.5 py-0.5 rounded text-xs font-medium whitespace-nowrap ${cls}">${esc(tag)}</span>`;
+    }
+
     function buildFeedbackMarkdown() {
       const lines = [`**Review (${data.mode.toUpperCase()}): ${data.plan.title}**`, `- Verdict: ${state.verdict === "approve" ? "Approve" : "Request Changes"}`];
-      const flips = data.plan.decisions.filter(d => state.flipped[d.id]);
-      if (flips.length) {
-        lines.push("- Decisions to flip:");
-        for (const d of flips) lines.push(`  - Flip **${d.id}** (${d.title}) → Alternative: ${d.alternative}`);
-      } else if (data.plan.decisions.length && data.mode === "plan") {
-        lines.push("- Decisions: Keep all recommended defaults");
+      const changed = (data.plan.decisions || []).filter(isDecisionChanged);
+      if (changed.length) {
+        lines.push("- Decision changes:");
+        for (const d of changed) {
+          const sel = getSelectedOption(d);
+          const impact = sel && sel.flipImpact ? ` — If chosen: ${sel.flipImpact}` : "";
+          lines.push(`  - Switch **${d.id}** (${d.title}) → **Option ${sel.id}** (${sel.title})${impact}`);
+        }
+      } else if ((data.plan.decisions || []).length && data.mode === "plan") {
+        lines.push("- Decisions: Confirmed recommended defaults");
       }
       const noteKeys = Object.keys(state.notes).filter(k => state.notes[k] && state.notes[k].trim());
       if (noteKeys.length) {
@@ -1655,23 +1844,78 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     function renderDecisionsSection(plan, collapsible) {
       if (!plan.decisions || !plan.decisions.length) return "";
-      const cards = `<div class="grid grid-cols-1 gap-3">
+      const cards = `<div class="grid grid-cols-1 gap-4">
         ${plan.decisions.map(d => {
-          const flipped = Boolean(state.flipped[d.id]);
-          const altId = `alt:${d.id}`;
-          return `<div class="p-4 rounded-lg border border-[var(--card-border)] ${flipped ? "accent-warning" : "accent-primary"} bg-[var(--card)] space-y-2.5">
-            <div class="flex flex-wrap items-start justify-between gap-2">
-              <div class="min-w-0">
-                <span class="px-1.5 py-0.5 rounded text-xs font-mono font-semibold badge-core mr-2">${esc(d.id)}</span>
-                <span class="font-semibold text-sm">${esc(d.title)}</span>
+          const opts = d.options || [];
+          const def = getDefaultOption(d);
+          const sel = getSelectedOption(d);
+          const changed = isDecisionChanged(d);
+          const noteKey = `decision:${d.id}`;
+          const hasNote = Boolean(state.notes[noteKey] && state.notes[noteKey].trim());
+          const openIds = collapsible ? "sec:decisions" : "";
+          const gridCols = opts.length >= 3 ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-3" : "grid-cols-1 md:grid-cols-2";
+
+          const stepChips = (d.affects || []).map(sid => {
+            const label = sid.replace(/^step-/, "Step ");
+            return `<button type="button" data-jump-step="${esc(sid)}" class="px-1.5 py-0.5 rounded text-xs font-mono border border-[var(--border)] bg-[var(--card)] text-[var(--link)] hover:bg-[var(--accent)] whitespace-nowrap">${esc(label)}</button>`;
+          }).join("");
+
+          const selPill = sel
+            ? (changed
+              ? `<span class="px-2 py-0.5 rounded text-xs font-medium badge-warn whitespace-nowrap">Switched → Option ${esc(sel.id)}</span>`
+              : `<span class="px-2 py-0.5 rounded text-xs font-medium badge-core whitespace-nowrap">Default: Option ${esc(sel.id)}</span>`)
+            : "";
+
+          const optionsHtml = opts.map(opt => {
+            const isSel = sel && sel.id === opt.id;
+            const isRec = Boolean(opt.recommended);
+            const borderCls = isSel
+              ? (isRec ? "border-2 border-[var(--primary)] bg-[var(--background)]" : "border-2 border-[var(--warning)] bg-[var(--background)]")
+              : "border border-[var(--border)] bg-[var(--background)] opacity-90 hover:border-[var(--primary)]";
+            const radioColor = isSel ? (isRec ? "text-[var(--primary)]" : "text-[var(--warning)]") : "text-[var(--muted-foreground)]";
+            const prosHtml = (opt.pros || []).length
+              ? `<ul class="space-y-1 text-xs">${opt.pros.map(p => `<li class="flex items-start gap-1.5"><span class="text-[var(--success)] font-bold shrink-0">+</span><span class="leading-snug">${inlineMd(p)}</span></li>`).join("")}</ul>`
+              : "";
+            const consHtml = (opt.cons || []).length
+              ? `<ul class="space-y-1 text-xs">${opt.cons.map(c => `<li class="flex items-start gap-1.5"><span class="text-[var(--error)] font-bold shrink-0">−</span><span class="leading-snug">${inlineMd(c)}</span></li>`).join("")}</ul>`
+              : "";
+            const flipHtml = !isRec && opt.flipImpact
+              ? `<div class="mt-auto px-3 py-2 text-xs bg-[var(--sidebar)] border-t border-[var(--border)] text-[var(--foreground)]"><strong class="text-[var(--warning)]">If chosen:</strong> ${inlineMd(opt.flipImpact)}</div>`
+              : "";
+
+            return `<button type="button" data-select-opt="${esc(d.id)}" data-opt-id="${esc(opt.id)}" aria-pressed="${isSel ? "true" : "false"}" class="text-left rounded-lg overflow-hidden flex flex-col cursor-pointer transition-colors ${borderCls}">
+              <div class="p-3 space-y-2.5 flex-1 w-full">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="text-sm leading-none ${radioColor}">${isSel ? "●" : "○"}</span>
+                    <span class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Option ${esc(opt.id)}</span>
+                    ${isRec ? `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-core">Recommended</span>` : `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-mech">Alternative</span>`}
+                  </div>
+                </div>
+                <div class="font-bold text-sm leading-snug text-[var(--foreground)]">${inlineMd(opt.title)}</div>
+                ${opt.summary ? `<div class="text-xs leading-relaxed text-[var(--muted-foreground)]">${inlineMd(opt.summary)}</div>` : ""}
+                ${(prosHtml || consHtml) ? `<div class="space-y-1.5 pt-1 border-t border-[var(--border)]">${prosHtml}${consHtml}</div>` : ""}
               </div>
-              <div class="flex items-center gap-1 text-xs shrink-0">
-                <button data-flip="${esc(d.id)}" data-val="0" class="px-2.5 py-1 rounded border ${!flipped ? "layer-active" : "border-[var(--border)] bg-[var(--background)]"}">Keep Default</button>
-                <button data-flip="${esc(d.id)}" data-val="1" class="px-2.5 py-1 rounded border ${flipped ? "border-[var(--warning)] badge-warn font-medium" : "border-[var(--border)] bg-[var(--background)]"}">Flip to Alt</button>
+              ${flipHtml}
+            </button>`;
+          }).join("");
+
+          return `<div class="rounded-lg border border-[var(--card-border)] ${changed ? "accent-warning" : "accent-primary"} bg-[var(--card)] overflow-hidden">
+            <div class="px-4 py-3 bg-[var(--sidebar)] border-b border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <span class="px-1.5 py-0.5 rounded text-xs font-mono font-semibold badge-core">${esc(d.id)}</span>
+                <span class="font-bold text-sm text-[var(--foreground)]">${esc(d.title)}</span>
+                ${(d.tags || []).map(decisionTagBadge).join("")}
+                ${stepChips ? `<span class="text-xs text-[var(--muted-foreground)] ml-1">Affects:</span>${stepChips}` : ""}
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                ${selPill}
+                <button type="button" data-note-edit="${esc(noteKey)}" data-open-ids="${esc(openIds)}" class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)] text-xs">${hasNote ? "Edit Note" : "+ Note"}</button>
               </div>
             </div>
-            <div class="text-xs leading-relaxed"><strong>Planned Default:</strong> ${inlineMd(d.default)}</div>
-            ${d.alternative ? `<details data-detail-id="${esc(altId)}" class="text-xs" ${isOpen(altId, false) ? "open" : ""}><summary class="text-[var(--muted-foreground)] hover:text-[var(--foreground)]"><span class="chev mr-1">▸</span>Alternative &amp; Flip Impact</summary><div class="mt-1.5 pl-4 text-[var(--muted-foreground)] leading-relaxed">${inlineMd(d.alternative)}</div></details>` : ""}
+            ${d.context ? `<div class="px-4 py-2.5 text-xs leading-relaxed text-[var(--foreground)] border-b border-[var(--border)]"><strong class="text-[var(--muted-foreground)] uppercase tracking-wide mr-1.5">Context:</strong>${inlineMd(d.context)}</div>` : ""}
+            <div class="grid ${gridCols} gap-3 p-4">${optionsHtml}</div>
+            ${renderNoteBlock(noteKey, `Note on ${d.id} (${d.title})...`)}
           </div>`;
         }).join("")}
       </div>`;
@@ -1686,15 +1930,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <h2 class="text-sm font-bold text-[var(--foreground)]">Approved Decisions</h2>
                 <span class="px-1.5 py-0.5 rounded text-xs badge-mech">${plan.decisions.length}</span>
               </div>
-              <span class="text-xs text-[var(--muted-foreground)]">Planned choices for reference</span>
+              <span class="text-xs text-[var(--muted-foreground)]">Compare chosen defaults and alternatives</span>
             </summary>
-            <div class="p-4 pt-2 border-t border-[var(--border)]">${cards}</div>
+            <div class="p-4 pt-3 border-t border-[var(--border)]">${cards}</div>
           </details>
         </section>`;
       }
 
       return `<section class="space-y-3">
-        ${sectionHeader("accent-bar-primary", "Decisions", `<span class="px-1.5 py-0.5 rounded text-xs badge-core">${plan.decisions.length}</span>`, "Confirm defaults or flip before implementation")}
+        ${sectionHeader("accent-bar-primary", "Decisions", `<span class="px-1.5 py-0.5 rounded text-xs badge-core">${plan.decisions.length}</span>`, "Click an option card to confirm or switch before implementation")}
         ${cards}
       </section>`;
     }
@@ -1838,7 +2082,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         ? [overviewHtml, driftHtml, stepsSectionHtml, renderDecisionsSection(plan, true)].join("\n")
         : [deltaHtml, overviewHtml, renderDecisionsSection(plan, false), stepsSectionHtml].join("\n");
 
-      const flipCount = Object.values(state.flipped).filter(Boolean).length;
+      const changedCount = (data.plan.decisions || []).filter(isDecisionChanged).length;
       const noteCount = Object.values(state.notes).filter(v => v && v.trim()).length;
 
       app.innerHTML = `
@@ -1873,7 +2117,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="flex items-center gap-2 text-xs">
             <button data-verdict="approve" class="px-2.5 py-1 rounded border font-medium ${state.verdict === "approve" ? "badge-test border-[var(--success)]" : "border-[var(--border)] bg-[var(--background)]"}">Approve</button>
             <button data-verdict="changes" class="px-2.5 py-1 rounded border font-medium ${state.verdict === "changes" ? "badge-risk border-[var(--error)]" : "border-[var(--border)] bg-[var(--background)]"}">Request Changes</button>
-            <span class="text-[var(--muted-foreground)]">${flipCount} flipped · ${noteCount} note(s)</span>
+            <span class="text-[var(--muted-foreground)]">${changedCount} decision(s) changed · ${noteCount} note(s)</span>
           </div>
           <button id="copy-feedback-btn" class="px-3 py-1.5 rounded text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">Copy Feedback for Chat</button>
         </footer>
@@ -1915,12 +2159,24 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           if (id) state.openMap[id] = open;
         });
       }));
-      app.querySelectorAll("[data-flip]").forEach(btn => btn.addEventListener("click", () => {
-        const id = btn.getAttribute("data-flip");
-        const val = btn.getAttribute("data-val") === "1";
-        state.flipped[id] = val;
-        if (val) state.verdict = "changes";
+      app.querySelectorAll("[data-select-opt]").forEach(btn => btn.addEventListener("click", () => {
+        const did = btn.getAttribute("data-select-opt");
+        const oid = btn.getAttribute("data-opt-id");
+        state.selectedOption[did] = oid;
+        const d = (data.plan.decisions || []).find(x => x.id === did);
+        const def = d ? getDefaultOption(d) : null;
+        if (def && oid !== def.id) state.verdict = "changes";
         render();
+      }));
+      app.querySelectorAll("[data-jump-step]").forEach(btn => btn.addEventListener("click", () => {
+        const sid = btn.getAttribute("data-jump-step");
+        snapshotOpenState();
+        state.layer = null;
+        if (state.attention !== "focus" && state.attention !== "all") state.attention = "all";
+        state.openMap[`step:${sid}`] = true;
+        render({ skipSnapshot: true });
+        const target = app.querySelector(`details[data-detail-id="${CSS.escape("step:" + sid)}"]`);
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
       }));
       app.querySelectorAll("[data-verdict]").forEach(btn => btn.addEventListener("click", () => {
         state.verdict = btn.getAttribute("data-verdict");
@@ -2015,7 +2271,27 @@ def plan_to_dict(plan: ParsedPlan) -> dict[str, Any]:
         "deltaBullets": plan.delta_bullets,
         "meta": plan.meta,
         "decisions": [
-            {"id": d.id, "title": d.title, "default": d.default, "alternative": d.alternative}
+            {
+                "id": d.id,
+                "title": d.title,
+                "default": d.default,
+                "alternative": d.alternative,
+                "tags": d.tags,
+                "context": d.context,
+                "affects": d.affects,
+                "options": [
+                    {
+                        "id": o.id,
+                        "title": o.title,
+                        "summary": o.summary,
+                        "recommended": o.recommended,
+                        "pros": o.pros,
+                        "cons": o.cons,
+                        "flipImpact": o.flip_impact,
+                    }
+                    for o in d.options
+                ],
+            }
             for d in plan.decisions
         ],
         "steps": [
@@ -2226,6 +2502,50 @@ def run_self_test() -> int:
         p = plan_payload["plan"]
         assert p["deltaBullets"] == ["Narrowed scope to step."], p["deltaBullets"]
         assert len(p["decisions"]) == 1 and p["decisions"][0]["id"] == "D1"
+        legacy_opts = p["decisions"][0]["options"]
+        assert len(legacy_opts) == 2 and legacy_opts[0]["recommended"] is True
+        assert legacy_opts[1]["id"] == "B" and legacy_opts[1]["flipImpact"] == "shared diffs.", legacy_opts
+        # Also test structured #### DN multi-option parsing
+        struct_plan = parse_plan_markdown(
+            """# Struct Test
+
+## L0 · Review Header
+
+- **Goal**: Test structured decisions.
+
+### Decisions
+
+#### D1: Storage Layout `[Hard to Reverse]`
+- **Context**: Needs fast reads and compact saves.
+- **Affects**: Step 1, Step 2
+- **Option A (`Recommended`)**: **Flat array** — Fixed-size struct array.
+  - **Pros**: Cache-friendly; zero alloc
+  - **Cons**: Fixed capacity
+- **Option B**: **Vec heap** — Growable vector.
+  - **Pros**: Dynamic size
+  - **Cons**: Heap indirection
+  - **Flip impact**: Update save format and Step 1.
+- **Option C**: **Bitfield** — Packed representation.
+  - **Pros**: Smallest snapshot
+  - **Cons**: Complex accessors
+  - **Flip impact**: Rewrite Step 1 and Step 2 helpers.
+
+## L1 · Semantic Steps
+
+### Step 1 (`#step-1`): Implement layout `[Core]`
+- **Targets**: `sres_emulator/src/main_bus/mod.rs`
+""",
+            repo,
+        )
+        assert len(struct_plan.decisions) == 1
+        sd = struct_plan.decisions[0]
+        assert sd.id == "D1" and sd.tags == ["Hard to Reverse"]
+        assert sd.context == "Needs fast reads and compact saves."
+        assert sd.affects == ["step-1", "step-2"], sd.affects
+        assert [o.id for o in sd.options] == ["A", "B", "C"]
+        assert sd.options[0].recommended is True and sd.options[0].pros == ["Cache-friendly", "zero alloc"]
+        assert sd.options[1].flip_impact == "Update save format and Step 1."
+        assert sd.options[2].cons == ["Complex accessors"]
         assert len(p["steps"]) == 2
         assert p["steps"][0]["tags"] == ["Core"]
         assert p["steps"][0]["targets"][2]["isNew"] is True
