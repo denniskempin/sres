@@ -1026,11 +1026,19 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <script src="__TAILWIND_CDN__"></script>
   <style>
     body { font-size: 13px; }
-    .diff-grid { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; line-height: 1.45; }
+    .diff-grid { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; line-height: 1.4; }
     .diff-line-add { background: color-mix(in srgb, var(--success) 12%, transparent); }
     .diff-line-del { background: color-mix(in srgb, var(--error) 12%, transparent); }
-    .diff-tok-add { background: color-mix(in srgb, var(--success) 30%, transparent); border-radius: 2px; }
-    .diff-tok-del { background: color-mix(in srgb, var(--error) 30%, transparent); border-radius: 2px; }
+    .diff-tok-add { background: color-mix(in srgb, var(--success) 32%, transparent); border-radius: 2px; }
+    .diff-tok-del { background: color-mix(in srgb, var(--error) 32%, transparent); border-radius: 2px; }
+    .syn-kw { color: var(--chart-4); font-weight: 500; }
+    .syn-ty { color: var(--chart-2); }
+    .syn-str { color: var(--chart-3); }
+    .syn-num { color: var(--chart-5); }
+    .syn-cmt { color: var(--muted-foreground); font-style: italic; }
+    .syn-fn { color: var(--link); }
+    .syn-attr { color: var(--warning); }
+    .syn-key { color: var(--chart-1); }
     .peek-focus { background: color-mix(in srgb, var(--primary) 14%, transparent); }
     .badge-core { background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); }
     .badge-risk { background: color-mix(in srgb, var(--error) 16%, transparent); color: var(--error); }
@@ -1042,14 +1050,19 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     details > summary::-webkit-details-marker { display: none; }
     details[open] > summary .chev { transform: rotate(90deg); }
     .chev { transition: transform 120ms ease; display: inline-block; }
-    .sticky-top { position: sticky; top: 0; z-index: 30; backdrop-filter: blur(8px); background: color-mix(in srgb, var(--background) 92%, transparent); }
+    .sticky-top { position: sticky; top: 0; z-index: 30; backdrop-filter: blur(8px); background: color-mix(in srgb, var(--background) 93%, transparent); }
     .sticky-bot { position: sticky; bottom: 0; z-index: 30; backdrop-filter: blur(8px); background: color-mix(in srgb, var(--card) 94%, transparent); }
-    .hl-keyword { font-weight: 600; }
-    .hl-comment { opacity: 0.72; font-style: italic; }
+    .accent-primary { border-left: 4px solid var(--primary); }
+    .accent-error { border-left: 4px solid var(--error); }
+    .accent-warning { border-left: 4px solid var(--warning); }
+    .accent-success { border-left: 2px solid var(--success); }
+    .accent-bar-primary { background: var(--primary); }
+    .accent-bar-warning { background: var(--warning); }
+    .accent-bar-muted { background: var(--muted-foreground); }
   </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
-  <div id="app" class="max-w-6xl mx-auto pb-24"></div>
+  <div id="app" class="w-full max-w-none pb-24"></div>
   <script id="plan-data" type="application/json">__PLAN_JSON__</script>
   <script>
   (function () {
@@ -1059,27 +1072,267 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       layer: null,
       diffView: window.innerWidth < 768 ? "unified" : "split",
       verdict: "approve",
-      flipped: {}, // decisionId -> true
-      notes: {},   // key -> text
+      flipped: {},
+      notes: {},
+      openMap: {},
       editingNote: null,
       modalOpen: false,
       feedbackText: ""
     };
 
     const app = document.getElementById("app");
+    // @hl-start
     function esc(s) {
       return String(s ?? "").replace(/[&<>"']/g, c => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
       }[c]));
     }
-    function el(tag, attrs, htmlStr) {
-      const n = document.createElement(tag);
-      if (attrs) for (const [k, v] of Object.entries(attrs)) {
-        if (v !== null && v !== undefined && v !== false) n.setAttribute(k, v === true ? "" : String(v));
-      }
-      if (htmlStr !== undefined) n.innerHTML = htmlStr;
-      return n;
+
+    function detectLang(relpath, hint) {
+      const h = String(hint || "").toLowerCase();
+      if (h.includes("rust")) return "rust";
+      if (h.includes("python")) return "python";
+      if (h.includes("nix")) return "nix";
+      if (h.includes("bash") || h.includes("shell") || h === "sh") return "bash";
+      if (h.includes("json")) return "json";
+      if (h.includes("toml")) return "toml";
+      if (h.includes("yaml") || h.includes("yml")) return "yaml";
+      if (h.includes("markdown") || h === "md") return "markdown";
+      if (h.includes("javascript") || h.includes("typescript") || h === "js" || h === "ts") return "js";
+      const p = String(relpath || "").toLowerCase();
+      const dot = p.lastIndexOf(".");
+      const ext = dot >= 0 ? p.slice(dot) : "";
+      if (ext === ".rs") return "rust";
+      if (ext === ".py") return "python";
+      if (ext === ".nix") return "nix";
+      if (ext === ".sh" || ext === ".bash" || p.endsWith(".envrc")) return "bash";
+      if (ext === ".json") return "json";
+      if (ext === ".toml" || ext === ".lock") return "toml";
+      if (ext === ".yml" || ext === ".yaml") return "yaml";
+      if (ext === ".md") return "markdown";
+      if (ext === ".js" || ext === ".mjs" || ext === ".ts" || ext === ".tsx" || ext === ".jsx") return "js";
+      return "text";
     }
+
+    const KW_SETS = {
+      rust: new Set(["pub", "fn", "let", "mut", "struct", "enum", "impl", "trait", "use", "mod", "crate", "super", "self", "Self", "where", "for", "in", "if", "else", "match", "loop", "while", "return", "break", "continue", "const", "static", "type", "as", "ref", "move", "async", "await", "unsafe", "extern", "dyn", "true", "false", "Some", "None", "Ok", "Err"]),
+      python: new Set(["def", "class", "import", "from", "as", "return", "if", "elif", "else", "for", "while", "in", "not", "and", "or", "is", "with", "try", "except", "finally", "raise", "yield", "lambda", "pass", "break", "continue", "True", "False", "None", "async", "await", "nonlocal", "global", "assert", "del"]),
+      nix: new Set(["let", "in", "with", "inherit", "if", "then", "else", "import", "rec", "true", "false", "null", "assert", "or"]),
+      bash: new Set(["if", "then", "else", "elif", "fi", "for", "do", "done", "while", "case", "esac", "in", "local", "export", "set", "unset", "return", "exit", "function", "echo", "true", "false", "command"]),
+      json: new Set(["true", "false", "null"]),
+      toml: new Set(["true", "false"]),
+      yaml: new Set(["true", "false", "null"]),
+      js: new Set(["const", "let", "var", "function", "return", "if", "else", "for", "while", "of", "in", "new", "try", "catch", "finally", "throw", "true", "false", "null", "undefined", "class", "import", "export", "async", "await", "switch", "case", "break", "continue"])
+    };
+    const RUST_PRIMS = new Set(["u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "bool", "char", "str"]);
+
+    function tokenizeLine(line, lang) {
+      if (!line || lang === "text") return [];
+      const spans = [];
+      const n = line.length;
+      if (lang === "markdown") {
+        if (/^\s{0,3}#{1,6}\s/.test(line)) return [[0, n, "syn-fn"]];
+        if (/^\s*>/.test(line)) return [[0, n, "syn-cmt"]];
+        let pos = 0;
+        while (pos < n) {
+          if (line[pos] === "`") {
+            const end = line.indexOf("`", pos + 1);
+            if (end > pos) { spans.push([pos, end + 1, "syn-str"]); pos = end + 1; continue; }
+          }
+          if (line.startsWith("**", pos)) {
+            const end = line.indexOf("**", pos + 2);
+            if (end > pos + 2) { spans.push([pos, end + 2, "syn-kw"]); pos = end + 2; continue; }
+          }
+          pos++;
+        }
+        return spans;
+      }
+
+      const trimmedStart = line.search(/\S/);
+      if (trimmedStart >= 0) {
+        if (lang === "rust" && line.startsWith("#", trimmedStart) && (line[trimmedStart + 1] === "[" || line[trimmedStart + 1] === "!")) {
+          spans.push([trimmedStart, n, "syn-attr"]);
+          return spans;
+        }
+        if (lang === "python" && line[trimmedStart] === "@") {
+          spans.push([trimmedStart, n, "syn-attr"]);
+          return spans;
+        }
+        if (lang === "toml" && line[trimmedStart] === "[") {
+          const close = line.indexOf("]", trimmedStart);
+          if (close > trimmedStart) {
+            spans.push([trimmedStart, close + 1, "syn-attr"]);
+            return spans;
+          }
+        }
+      }
+
+      const kw = KW_SETS[lang] || new Set();
+      let i = 0;
+      let prevWord = "";
+      while (i < n) {
+        const ch = line[i];
+        // Line comments
+        if ((lang === "rust" || lang === "js") && ch === "/" && line[i + 1] === "/") {
+          spans.push([i, n, "syn-cmt"]);
+          break;
+        }
+        if ((lang === "python" || lang === "nix" || lang === "bash" || lang === "toml" || lang === "yaml") && ch === "#") {
+          spans.push([i, n, "syn-cmt"]);
+          break;
+        }
+        // Strings
+        if (ch === '"' || (ch === "'" && (lang === "python" || lang === "bash" || lang === "yaml" || lang === "js")) || (ch === "`" && lang === "js")) {
+          const q = ch;
+          let j = i + 1;
+          while (j < n) {
+            if (line[j] === "\\" && j + 1 < n) { j += 2; continue; }
+            if (line[j] === q) { j++; break; }
+            j++;
+          }
+          if (lang === "json" && /^\s*:/.test(line.slice(j))) {
+            spans.push([i, j, "syn-key"]);
+          } else {
+            spans.push([i, j, "syn-str"]);
+          }
+          i = j;
+          prevWord = "";
+          continue;
+        }
+        // Rust char literal vs lifetime
+        if (lang === "rust" && ch === "'") {
+          const cm = line.slice(i).match(/^'(?:\\.|[^'\\])'/);
+          if (cm) {
+            spans.push([i, i + cm[0].length, "syn-str"]);
+            i += cm[0].length;
+            continue;
+          }
+          const lm = line.slice(i).match(/^'[A-Za-z_][A-Za-z0-9_]*/);
+          if (lm) {
+            spans.push([i, i + lm[0].length, "syn-ty"]);
+            i += lm[0].length;
+            continue;
+          }
+        }
+        // Bash variable expansion
+        if (lang === "bash" && ch === "$") {
+          const vm = line.slice(i).match(/^\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*|[0-9@#?$!*_-])/);
+          if (vm) {
+            spans.push([i, i + vm[0].length, "syn-key"]);
+            i += vm[0].length;
+            continue;
+          }
+        }
+        // Numbers / SNES $XXXX hex
+        if (/[0-9]/.test(ch) && (i === 0 || !/[A-Za-z_]/.test(line[i - 1]))) {
+          const nm = line.slice(i).match(/^(?:0[xXbBoO][0-9a-fA-F_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[uif](?:8|16|32|64|128|size))?)/);
+          if (nm) {
+            spans.push([i, i + nm[0].length, "syn-num"]);
+            i += nm[0].length;
+            continue;
+          }
+        }
+        // Python string prefixes r"...", f"...", b"..."
+        if (lang === "python" && (ch === "r" || ch === "f" || ch === "b" || ch === "u") && (line[i + 1] === '"' || line[i + 1] === "'")) {
+          const q = line[i + 1];
+          let j = i + 2;
+          while (j < n) {
+            if (line[j] === "\\" && j + 1 < n) { j += 2; continue; }
+            if (line[j] === q) { j++; break; }
+            j++;
+          }
+          spans.push([i, j, "syn-str"]);
+          i = j;
+          prevWord = "";
+          continue;
+        }
+        // Identifiers & keys
+        if (/[A-Za-z_]/.test(ch)) {
+          const wm = line.slice(i).match(/^[A-Za-z_][A-Za-z0-9_-]*/);
+          const word = (lang === "nix" || lang === "yaml" || lang === "toml") ? wm[0] : line.slice(i).match(/^[A-Za-z_][A-Za-z0-9_]*/)[0];
+          const j = i + word.length;
+          const rest = line.slice(j);
+          if ((lang === "toml" || lang === "nix") && /^\s*=/.test(rest) && !/^==/.test(rest.trimStart())) {
+            spans.push([i, j, "syn-key"]);
+          } else if (lang === "yaml" && /^\s*:/.test(rest)) {
+            spans.push([i, j, "syn-key"]);
+          } else if (lang === "rust" && rest.startsWith("!")) {
+            spans.push([i, j + 1, "syn-fn"]);
+            i = j + 1;
+            prevWord = word;
+            continue;
+          } else if (prevWord === "fn" || prevWord === "def" || prevWord === "function" || prevWord === "class") {
+            spans.push([i, j, prevWord === "class" ? "syn-ty" : "syn-fn"]);
+          } else if (kw.has(word)) {
+            spans.push([i, j, "syn-kw"]);
+          } else if (lang === "rust" && (RUST_PRIMS.has(word) || /^[A-Z][A-Za-z0-9_]*$/.test(word))) {
+            spans.push([i, j, "syn-ty"]);
+          } else if (lang === "js" && /^[A-Z][A-Za-z0-9_]*$/.test(word)) {
+            spans.push([i, j, "syn-ty"]);
+          }
+          prevWord = word;
+          i = j;
+          continue;
+        }
+        if (!/\s/.test(ch)) prevWord = "";
+        i++;
+      }
+      return spans;
+    }
+
+    function renderHighlightedLine(text, lang) {
+      if (!text) return "&nbsp;";
+      const syn = tokenizeLine(text, lang);
+      if (!syn.length) return esc(text);
+      let out = "";
+      let pos = 0;
+      for (const [s, e, cls] of syn) {
+        if (s > pos) out += esc(text.slice(pos, s));
+        out += `<span class="${cls}">${esc(text.slice(s, e))}</span>`;
+        pos = e;
+      }
+      if (pos < text.length) out += esc(text.slice(pos));
+      return out;
+    }
+
+    function renderSegs(segs, tokCls, lang) {
+      if (!segs || !segs.length) return "&nbsp;";
+      const full = segs.map(s => s.t || "").join("");
+      if (!full) return "&nbsp;";
+      const changed = [];
+      let cursor = 0;
+      for (const seg of segs) {
+        const txt = seg.t || "";
+        if (seg.c && txt.length) changed.push([cursor, cursor + txt.length]);
+        cursor += txt.length;
+      }
+      const syn = tokenizeLine(full, lang);
+      const pts = new Set([0, full.length]);
+      for (const [s, e] of changed) { pts.add(s); pts.add(e); }
+      for (const [s, e] of syn) { pts.add(s); pts.add(e); }
+      const sorted = Array.from(pts).sort((a, b) => a - b);
+
+      let out = "";
+      let ci = 0;
+      let si = 0;
+      for (let k = 0; k + 1 < sorted.length; k++) {
+        const a = sorted[k], b = sorted[k + 1];
+        if (b <= a) continue;
+        while (ci < changed.length && changed[ci][1] <= a) ci++;
+        while (si < syn.length && syn[si][1] <= a) si++;
+        const isCh = Boolean(tokCls) && ci < changed.length && changed[ci][0] <= a && changed[ci][1] >= b;
+        const synCls = si < syn.length && syn[si][0] <= a && syn[si][1] >= b ? syn[si][2] : "";
+        const slice = esc(full.slice(a, b));
+        if (isCh || synCls) {
+          const cls = [isCh ? tokCls : "", synCls].filter(Boolean).join(" ");
+          out += `<span class="${cls}">${slice}</span>`;
+        } else {
+          out += slice;
+        }
+      }
+      return out || "&nbsp;";
+    }
+    // @hl-end
 
     function inlineMd(s) {
       let out = esc(s);
@@ -1101,16 +1354,46 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return `<span class="px-1.5 py-0.5 rounded text-xs font-medium whitespace-nowrap ${cls}">${esc(tag)}</span>`;
     }
 
+    function isOpen(detailId, defaultOpen) {
+      return Object.prototype.hasOwnProperty.call(state.openMap, detailId)
+        ? state.openMap[detailId]
+        : Boolean(defaultOpen);
+    }
+
+    function snapshotOpenState() {
+      app.querySelectorAll("details[data-detail-id]").forEach(d => {
+        state.openMap[d.getAttribute("data-detail-id")] = d.open;
+      });
+    }
+
+    function stepImportance(step) {
+      const tags = (step.tags || []).map(t => t.toLowerCase());
+      const sm = data.review ? (data.review.stepMeta[step.id] || {}) : {};
+      const hasUntouched = (sm.untouched || []).length > 0;
+      if (tags.some(t => t.includes("risk")) || hasUntouched) return "risk";
+      if (step.deviation) return "deviation";
+      if (tags.some(t => t.includes("core"))) return "core";
+      if (tags.some(t => t.includes("test"))) return "test";
+      return "mechanical";
+    }
+
+    function stepCardClasses(imp) {
+      if (imp === "risk") return "accent-error bg-[var(--card)] border-[var(--card-border)]";
+      if (imp === "deviation") return "accent-warning bg-[var(--card)] border-[var(--card-border)]";
+      if (imp === "core") return "accent-primary bg-[var(--card)] border-[var(--card-border)]";
+      if (imp === "test") return "accent-success bg-[var(--card)] border-[var(--card-border)]";
+      return "bg-[var(--sidebar)] border-[var(--border)]";
+    }
+
     function stepHasAttention(step) {
       const tags = (step.tags || []).map(t => t.toLowerCase());
-      const hasCoreOrRisk = tags.some(t => t.includes("core") || t.includes("risk"));
       const hasDev = Boolean(step.deviation);
       const sm = data.review ? (data.review.stepMeta[step.id] || {}) : {};
       const hasUntouched = (sm.untouched || []).length > 0;
       if (state.attention === "all") return true;
       if (state.attention === "tests") return tags.some(t => t.includes("test"));
       if (state.attention === "drift") return hasDev || hasUntouched;
-      return true; // "focus" still lists mechanical steps collapsed
+      return true;
     }
 
     function stepDefaultOpen(step) {
@@ -1155,160 +1438,178 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (cb) cb();
     }
 
-    function renderSegs(segs, tokCls) {
-      if (!segs || !segs.length) return "&nbsp;";
-      return segs.map(seg => {
-        const hlCls = seg.hl === "keyword" ? "hl-keyword" : (seg.hl === "comment" ? "hl-comment" : "");
-        const txt = esc(seg.t).replace(/ /g, " ");
-        if (seg.c) return `<span class="${tokCls} ${hlCls}">${txt}</span>`;
-        return hlCls ? `<span class="${hlCls}">${txt}</span>` : txt;
-      }).join("");
+    function sectionHeader(barCls, title, pillHtml, subtitle) {
+      return `<div class="flex flex-wrap items-end justify-between gap-2 pb-2.5 border-b border-[var(--border)]">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-1 h-5 rounded-full shrink-0 ${barCls}"></span>
+          <h2 class="text-base font-bold tracking-tight text-[var(--foreground)]">${esc(title)}</h2>
+          ${pillHtml || ""}
+        </div>
+        ${subtitle ? `<div class="text-xs text-[var(--muted-foreground)]">${esc(subtitle)}</div>` : ""}
+      </div>`;
     }
 
-    function renderDiffRows(rows) {
+    function renderNoteBlock(noteKey, placeholder) {
+      const hasNote = Boolean(state.notes[noteKey] && state.notes[noteKey].trim());
+      if (state.editingNote === noteKey) {
+        return `<div class="p-2 border-t border-[var(--border)] bg-[var(--sidebar)] flex flex-wrap gap-2 items-center">
+          <input type="text" data-note-input="${esc(noteKey)}" value="${esc(state.notes[noteKey] || "")}" placeholder="${esc(placeholder)}" class="flex-1 min-w-[180px] px-2.5 py-1 text-xs rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]" />
+          <button type="button" data-note-save="${esc(noteKey)}" class="px-2.5 py-1 text-xs rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Save</button>
+          <button type="button" data-note-cancel="1" class="px-2 py-1 text-xs rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">Cancel</button>
+        </div>`;
+      }
+      if (hasNote) {
+        return `<div class="px-3 py-1.5 border-t border-[var(--border)] text-xs bg-[var(--accent)] flex items-center justify-between gap-2">
+          <span class="min-w-0 break-words"><strong>Note:</strong> ${esc(state.notes[noteKey])}</span>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" data-note-edit="${esc(noteKey)}" class="text-[var(--link)] underline">Edit</button>
+            <button type="button" data-note-del="${esc(noteKey)}" class="text-[var(--error)] underline">Delete</button>
+          </div>
+        </div>`;
+      }
+      return "";
+    }
+
+    function renderDiffRows(rows, lang) {
       if (!rows || !rows.length) {
         return `<div class="p-3 text-xs text-[var(--muted-foreground)]">No displayable lines.</div>`;
       }
       if (state.diffView === "unified") {
-        let out = `<div class="overflow-x-auto diff-grid"><table class="w-full border-collapse">`;
+        let out = `<div class="overflow-x-auto diff-grid"><table class="min-w-full border-collapse"><colgroup><col style="width:2.75rem"><col style="width:2.75rem"><col></colgroup>`;
         for (const r of rows) {
           if (r.type === "sep") {
-            out += `<tr><td colspan="3" class="px-3 py-1 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">... ${r.skipped} unchanged lines ...</td></tr>`;
+            out += `<tr><td colspan="3" class="px-3 py-0.5 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">... ${r.skipped} unchanged lines ...</td></tr>`;
             continue;
           }
           if (r.type === "hunk") {
-            out += `<tr><td colspan="3" class="px-3 py-1 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">${esc(r.text)}</td></tr>`;
+            out += `<tr><td colspan="3" class="px-3 py-0.5 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">${esc(r.text)}</td></tr>`;
             continue;
           }
           const l = r.lhs, ri = r.rhs;
           const bothSame = l && ri && !l.changed && !ri.changed;
           if (bothSame) {
-            out += `<tr><td class="w-10 px-2 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${l.n}</td><td class="w-10 px-2 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${ri.n}</td><td class="px-2 whitespace-pre">${renderSegs(ri.segs, "")}</td></tr>`;
+            out += `<tr><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${l.n}</td><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${ri.n}</td><td class="py-0 px-2 whitespace-pre">${renderSegs(ri.segs, "", lang)}</td></tr>`;
           } else {
             if (l && (l.changed || !ri)) {
-              out += `<tr class="diff-line-del"><td class="w-10 px-2 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${l.n}</td><td class="w-10 px-2 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">-</td><td class="px-2 whitespace-pre">${renderSegs(l.segs, "diff-tok-del")}</td></tr>`;
+              out += `<tr class="diff-line-del"><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${l.n}</td><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">-</td><td class="py-0 px-2 whitespace-pre">${renderSegs(l.segs, "diff-tok-del", lang)}</td></tr>`;
             }
             if (ri && (ri.changed || !l)) {
-              out += `<tr class="diff-line-add"><td class="w-10 px-2 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">+</td><td class="w-10 px-2 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${ri.n}</td><td class="px-2 whitespace-pre">${renderSegs(ri.segs, "diff-tok-add")}</td></tr>`;
+              out += `<tr class="diff-line-add"><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">+</td><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${ri.n}</td><td class="py-0 px-2 whitespace-pre">${renderSegs(ri.segs, "diff-tok-add", lang)}</td></tr>`;
             }
           }
         }
         return out + `</table></div>`;
       }
-      // Split view
-      let out = `<div class="overflow-x-auto diff-grid"><table class="w-full border-collapse table-fixed">`;
+      // Split view with explicit colgroup so table-fixed gives line numbers 2.75rem instead of 25%.
+      let out = `<div class="overflow-x-auto diff-grid"><table class="table-fixed w-full border-collapse"><colgroup><col style="width:2.75rem"><col style="width:calc(50% - 2.75rem)"><col style="width:2.75rem"><col style="width:calc(50% - 2.75rem)"></colgroup>`;
       for (const r of rows) {
         if (r.type === "sep") {
-          out += `<tr><td colspan="4" class="px-3 py-1 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">... ${r.skipped} unchanged lines ...</td></tr>`;
+          out += `<tr><td colspan="4" class="px-3 py-0.5 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">... ${r.skipped} unchanged lines ...</td></tr>`;
           continue;
         }
         if (r.type === "hunk") {
-          out += `<tr><td colspan="4" class="px-3 py-1 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">${esc(r.text)}</td></tr>`;
+          out += `<tr><td colspan="4" class="px-3 py-0.5 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">${esc(r.text)}</td></tr>`;
           continue;
         }
         const l = r.lhs, ri = r.rhs;
         const lCls = l && l.changed ? "diff-line-del" : "";
         const rCls = ri && ri.changed ? "diff-line-add" : "";
         out += `<tr>
-          <td class="w-10 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)] ${lCls}">${l ? l.n : ""}</td>
-          <td class="w-[calc(50%-2.5rem)] px-2 whitespace-pre-wrap break-words align-top border-r border-[var(--border)] ${lCls}">${l ? renderSegs(l.segs, "diff-tok-del") : ""}</td>
-          <td class="w-10 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)] ${rCls}">${ri ? ri.n : ""}</td>
-          <td class="w-[calc(50%-2.5rem)] px-2 whitespace-pre-wrap break-words align-top ${rCls}">${ri ? renderSegs(ri.segs, "diff-tok-add") : ""}</td>
+          <td class="py-0 px-1.5 text-right select-none align-top text-[var(--muted-foreground)] border-r border-[var(--border)] ${lCls}">${l ? l.n : ""}</td>
+          <td class="py-0 px-2 whitespace-pre-wrap [overflow-wrap:anywhere] align-top border-r border-[var(--border)] ${lCls}">${l ? renderSegs(l.segs, "diff-tok-del", lang) : ""}</td>
+          <td class="py-0 px-1.5 text-right select-none align-top text-[var(--muted-foreground)] border-r border-[var(--border)] ${rCls}">${ri ? ri.n : ""}</td>
+          <td class="py-0 px-2 whitespace-pre-wrap [overflow-wrap:anywhere] align-top ${rCls}">${ri ? renderSegs(ri.segs, "diff-tok-add", lang) : ""}</td>
         </tr>`;
       }
       return out + `</table></div>`;
     }
 
-    function renderDiffCard(d, notePrefix, openDefault) {
+    function renderDiffCard(d, notePrefix, parentOpenId) {
       const noteKey = `${notePrefix}:${d.relpath}`;
-      const hasNote = Boolean(state.notes[noteKey]);
+      const detailId = `diff:${notePrefix}:${d.relpath}`;
+      const openIds = parentOpenId ? `${parentOpenId},${detailId}` : detailId;
+      const hasNote = Boolean(state.notes[noteKey] && state.notes[noteKey].trim());
+      const lang = detectLang(d.relpath, d.language);
       const ctBadge = d.changeType === "A"
         ? `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-test">A</span>`
         : d.changeType === "D"
         ? `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-risk">D</span>`
         : `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-core">M</span>`;
-      let kindBadge = "";
-      if (d.kind === "ast_unchanged") kindBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-mech">AST unchanged</span>`;
-      else if (d.kind === "binary") kindBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-warn">Binary</span>`;
-      else if (d.kind === "unified") kindBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-mech">Unified fallback</span>`;
-      else kindBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-core">${esc(d.language || "AST")}</span>`;
+      let statusBadge = "";
+      if (d.kind === "ast_unchanged") statusBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-mech">AST unchanged</span>`;
+      else if (d.kind === "binary") statusBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-warn">Binary</span>`;
+      else if (d.kind === "unified") statusBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-mech">Unified fallback</span>`;
 
       let bodyHtml = "";
       if (d.kind === "binary") {
         bodyHtml = `<div class="p-3 text-xs text-[var(--muted-foreground)]">Binary asset: ${d.lhsBytes} B → ${d.rhsBytes} B (${d.rhsBytes - d.lhsBytes >= 0 ? "+" : ""}${d.rhsBytes - d.lhsBytes} B)</div>`;
       } else if (d.kind === "ast_unchanged") {
+        const rawId = `raw:${notePrefix}:${d.relpath}`;
         bodyHtml = `<div class="p-3 text-xs text-[var(--muted-foreground)] space-y-2">
           <div>Formatting/whitespace only — syntax tree unchanged.</div>
-          ${d.rawUnified && d.rawUnified.length ? `<details class="border border-[var(--border)] rounded"><summary class="px-2 py-1 text-xs font-medium bg-[var(--sidebar)]"><span class="chev mr-1">▸</span>Show raw whitespace diff (+${d.added} -${d.removed})</summary>${renderDiffRows(d.rawUnified)}</details>` : ""}
+          ${d.rawUnified && d.rawUnified.length ? `<details data-detail-id="${esc(rawId)}" class="border border-[var(--border)] rounded" ${isOpen(rawId, false) ? "open" : ""}><summary class="px-2 py-1 text-xs font-medium bg-[var(--sidebar)]"><span class="chev mr-1">▸</span>Show raw whitespace diff (+${d.added} -${d.removed})</summary>${renderDiffRows(d.rawUnified, lang)}</details>` : ""}
         </div>`;
       } else {
-        bodyHtml = renderDiffRows(d.rows);
+        bodyHtml = renderDiffRows(d.rows, lang);
       }
 
-      const noteHtml = state.editingNote === noteKey
-        ? `<div class="p-2 border-t border-[var(--border)] bg-[var(--sidebar)] flex gap-2">
-             <input type="text" data-note-input="${esc(noteKey)}" value="${esc(state.notes[noteKey] || "")}" placeholder="Review note for ${esc(d.relpath)}..." class="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]" />
-             <button data-note-save="${esc(noteKey)}" class="px-2.5 py-1 text-xs rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Save</button>
-           </div>`
-        : hasNote
-        ? `<div class="px-3 py-1.5 border-t border-[var(--border)] text-xs bg-[var(--accent)] flex items-center justify-between gap-2">
-             <span><strong>Note:</strong> ${esc(state.notes[noteKey])}</span>
-             <button data-note-edit="${esc(noteKey)}" class="text-[var(--link)] underline">Edit</button>
-           </div>`
-        : "";
-
-      return `<details class="border border-[var(--border)] rounded-md bg-[var(--background)] overflow-hidden" ${openDefault ? "open" : ""}>
-        <summary class="px-3 py-2 bg-[var(--sidebar)] flex flex-wrap items-center justify-between gap-2 hover:bg-[var(--accent)]">
+      return `<details data-detail-id="${esc(detailId)}" class="border border-[var(--border)] rounded-md bg-[var(--background)] overflow-hidden" ${isOpen(detailId, false) ? "open" : ""}>
+        <summary class="px-3 py-1.5 bg-[var(--sidebar)] flex flex-wrap items-center justify-between gap-2 hover:bg-[var(--accent)]">
           <div class="flex items-center gap-2 min-w-0">
             <span class="chev text-[var(--muted-foreground)]">▸</span>
             ${ctBadge}
             <code class="text-xs font-mono truncate">${esc(d.relpath)}</code>
-            ${kindBadge}
-            <span class="px-1.5 py-0.5 rounded text-xs badge-mech">${esc(d.layer)}</span>
-            ${d.commit ? `<span class="text-xs font-mono text-[var(--muted-foreground)]">${esc(d.commit)}</span>` : ""}
+            ${statusBadge}
           </div>
           <div class="flex items-center gap-2 text-xs shrink-0">
             ${d.kind !== "binary" ? `<span class="font-mono text-[var(--success)]">+${d.added}</span><span class="font-mono text-[var(--error)]">-${d.removed}</span>` : ""}
             <button type="button" data-copy="${esc(d.relpath)}" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">Copy</button>
             ${d.ghUrl ? `<a href="${esc(d.ghUrl)}" target="_blank" rel="noopener" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--link)] hover:bg-[var(--accent)]">GitHub</a>` : ""}
-            <button type="button" data-note-edit="${esc(noteKey)}" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">${hasNote ? "Edit Note" : "+ Note"}</button>
+            <button type="button" data-note-edit="${esc(noteKey)}" data-open-ids="${esc(openIds)}" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">${hasNote ? "Edit Note" : "+ Note"}</button>
           </div>
         </summary>
         ${bodyHtml}
-        ${noteHtml}
+        ${renderNoteBlock(noteKey, `Review note for ${d.relpath}...`)}
       </details>`;
     }
 
-    function renderPeekCard(p) {
-      let badge = `<span class="px-1.5 py-0.5 rounded text-xs badge-mech">${esc(p.layer)}</span>`;
-      if (p.status === "new") badge += ` <span class="px-1.5 py-0.5 rounded text-xs badge-test">New File</span>`;
-      else if (p.status === "missing") badge += ` <span class="px-1.5 py-0.5 rounded text-xs badge-warn">Not on disk</span>`;
-      else if (p.status === "binary") badge += ` <span class="px-1.5 py-0.5 rounded text-xs badge-warn">Binary (${p.sizeBytes} B)</span>`;
+    function renderPeekCard(p, stepId) {
+      const noteKey = `peek:${stepId}:${p.copyLoc}`;
+      const detailId = `peek:${stepId}:${p.copyLoc}`;
+      const openIds = `step:${stepId},${detailId}`;
+      const hasNote = Boolean(state.notes[noteKey] && state.notes[noteKey].trim());
+      const lang = detectLang(p.relpath, "");
+      let statusBadge = "";
+      if (p.status === "new") statusBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-test">New File</span>`;
+      else if (p.status === "missing") statusBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-warn">Not on disk</span>`;
+      else if (p.status === "binary") statusBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-warn">Binary (${p.sizeBytes} B)</span>`;
 
       let bodyHtml = "";
       if (p.status === "ok" && p.lines.length) {
-        bodyHtml = `<div class="overflow-x-auto diff-grid"><table class="w-full border-collapse">` +
+        bodyHtml = `<div class="overflow-x-auto diff-grid"><table class="min-w-full border-collapse"><colgroup><col style="width:3rem"><col></colgroup>` +
           p.lines.map(ln => `<tr class="${ln.focus ? "peek-focus" : ""}">
-            <td class="w-12 px-2 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${ln.n}</td>
-            <td class="px-2 whitespace-pre">${esc(ln.text)}</td>
+            <td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${ln.n}</td>
+            <td class="py-0 px-2 whitespace-pre">${renderHighlightedLine(ln.text, lang)}</td>
           </tr>`).join("") +
           `</table>${p.truncated ? `<div class="px-3 py-1 text-xs text-[var(--muted-foreground)] border-t border-[var(--border)]">Showing lines ${p.startLine}–${p.endLine} of ${p.totalLines}</div>` : ""}</div>`;
       } else {
         bodyHtml = `<div class="px-3 py-2 text-xs text-[var(--muted-foreground)]">${p.status === "new" ? "New file to be created." : "No source preview available."}</div>`;
       }
-      return `<details class="border border-[var(--border)] rounded-md bg-[var(--background)] overflow-hidden">
+      return `<details data-detail-id="${esc(detailId)}" class="border border-[var(--border)] rounded-md bg-[var(--background)] overflow-hidden" ${isOpen(detailId, false) ? "open" : ""}>
         <summary class="px-3 py-1.5 bg-[var(--sidebar)] flex flex-wrap items-center justify-between gap-2 hover:bg-[var(--accent)]">
           <div class="flex items-center gap-2 min-w-0">
             <span class="chev text-[var(--muted-foreground)]">▸</span>
             <code class="text-xs font-mono truncate">${esc(p.copyLoc)}</code>
-            ${badge}
+            ${statusBadge}
           </div>
           <div class="flex items-center gap-1.5 text-xs shrink-0">
             <button type="button" data-copy="${esc(p.copyLoc)}" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">Copy path</button>
             ${p.ghUrl ? `<a href="${esc(p.ghUrl)}" target="_blank" rel="noopener" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--link)] hover:bg-[var(--accent)]">GitHub</a>` : ""}
+            <button type="button" data-note-edit="${esc(noteKey)}" data-open-ids="${esc(openIds)}" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">${hasNote ? "Edit Note" : "+ Note"}</button>
           </div>
         </summary>
         ${bodyHtml}
+        ${renderNoteBlock(noteKey, `Note for ${p.copyLoc}...`)}
       </details>`;
     }
 
@@ -1321,7 +1622,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       } else if (data.plan.decisions.length && data.mode === "plan") {
         lines.push("- Decisions: Keep all recommended defaults");
       }
-      const noteKeys = Object.keys(state.notes).filter(k => state.notes[k].trim());
+      const noteKeys = Object.keys(state.notes).filter(k => state.notes[k] && state.notes[k].trim());
       if (noteKeys.length) {
         lines.push("- Notes:");
         for (const k of noteKeys) lines.push(`  - \`${k}\`: ${state.notes[k].trim()}`);
@@ -1329,12 +1630,76 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return lines.join("\n");
     }
 
-    function render() {
+    function renderOverviewSection(plan) {
+      const meta = plan.meta || {};
+      const goal = meta.goal || "";
+      const restEntries = Object.entries(meta).filter(([k]) => k !== "goal" && k !== "issue" && k !== "linear");
+      return `<section class="space-y-3">
+        ${sectionHeader("accent-bar-primary", "Overview", "", "")}
+        <div class="rounded-lg border border-[var(--card-border)] bg-[var(--card)] overflow-hidden">
+          ${goal ? `<div class="p-4 text-sm font-medium leading-relaxed text-[var(--foreground)]">${inlineMd(goal)}</div>` : ""}
+          ${restEntries.length ? `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 p-4 bg-[var(--sidebar)] ${goal ? "border-t border-[var(--card-border)]" : ""}">
+            ${restEntries.map(([k, v]) => `<div class="space-y-1 min-w-0">
+              <div class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">${esc(k)}</div>
+              <div class="text-xs leading-relaxed text-[var(--foreground)]">${inlineMd(v)}</div>
+            </div>`).join("")}
+          </div>` : ""}
+        </div>
+      </section>`;
+    }
+
+    function renderDecisionsSection(plan, collapsible) {
+      if (!plan.decisions || !plan.decisions.length) return "";
+      const cards = `<div class="grid grid-cols-1 gap-3">
+        ${plan.decisions.map(d => {
+          const flipped = Boolean(state.flipped[d.id]);
+          const altId = `alt:${d.id}`;
+          return `<div class="p-4 rounded-lg border border-[var(--card-border)] ${flipped ? "accent-warning" : "accent-primary"} bg-[var(--card)] space-y-2.5">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div class="min-w-0">
+                <span class="px-1.5 py-0.5 rounded text-xs font-mono font-semibold badge-core mr-2">${esc(d.id)}</span>
+                <span class="font-semibold text-sm">${esc(d.title)}</span>
+              </div>
+              <div class="flex items-center gap-1 text-xs shrink-0">
+                <button data-flip="${esc(d.id)}" data-val="0" class="px-2.5 py-1 rounded border ${!flipped ? "layer-active" : "border-[var(--border)] bg-[var(--background)]"}">Keep Default</button>
+                <button data-flip="${esc(d.id)}" data-val="1" class="px-2.5 py-1 rounded border ${flipped ? "border-[var(--warning)] badge-warn font-medium" : "border-[var(--border)] bg-[var(--background)]"}">Flip to Alt</button>
+              </div>
+            </div>
+            <div class="text-xs leading-relaxed"><strong>Planned Default:</strong> ${inlineMd(d.default)}</div>
+            ${d.alternative ? `<details data-detail-id="${esc(altId)}" class="text-xs" ${isOpen(altId, false) ? "open" : ""}><summary class="text-[var(--muted-foreground)] hover:text-[var(--foreground)]"><span class="chev mr-1">▸</span>Alternative &amp; Flip Impact</summary><div class="mt-1.5 pl-4 text-[var(--muted-foreground)] leading-relaxed">${inlineMd(d.alternative)}</div></details>` : ""}
+          </div>`;
+        }).join("")}
+      </div>`;
+
+      if (collapsible) {
+        return `<section class="space-y-3">
+          <details data-detail-id="sec:decisions" class="rounded-lg border border-[var(--border)] bg-[var(--sidebar)] overflow-hidden" ${isOpen("sec:decisions", false) ? "open" : ""}>
+            <summary class="px-4 py-3 flex items-center justify-between gap-2 hover:bg-[var(--accent)]">
+              <div class="flex items-center gap-2.5">
+                <span class="chev text-[var(--muted-foreground)]">▸</span>
+                <span class="w-1 h-4 rounded-full accent-bar-muted"></span>
+                <h2 class="text-sm font-bold text-[var(--foreground)]">Approved Decisions</h2>
+                <span class="px-1.5 py-0.5 rounded text-xs badge-mech">${plan.decisions.length}</span>
+              </div>
+              <span class="text-xs text-[var(--muted-foreground)]">Planned choices for reference</span>
+            </summary>
+            <div class="p-4 pt-2 border-t border-[var(--border)]">${cards}</div>
+          </details>
+        </section>`;
+      }
+
+      return `<section class="space-y-3">
+        ${sectionHeader("accent-bar-primary", "Decisions", `<span class="px-1.5 py-0.5 rounded text-xs badge-core">${plan.decisions.length}</span>`, "Confirm defaults or flip before implementation")}
+        ${cards}
+      </section>`;
+    }
+
+    function render(opts) {
+      if (!(opts && opts.skipSnapshot)) snapshotOpenState();
       const isReview = data.mode === "review";
       const rev = data.review || {};
       const plan = data.plan;
 
-      // Layer counts across steps (+ drift in review mode)
       const layerCounts = {};
       for (const l of data.layers) layerCounts[l] = 0;
       for (const s of plan.steps) {
@@ -1350,11 +1715,19 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       let verifyBadge = "";
       if (isReview && verify.status) {
         const cls = verify.status === "pass" ? "badge-test" : verify.status === "fail" ? "badge-risk" : "badge-warn";
-        verifyBadge = `<span class="px-2 py-0.5 rounded text-xs font-medium ${cls}">Verify: ${esc(verify.status.toUpperCase())}${verify.cmd ? " · " + esc(verify.cmd) : ""}</span>`;
+        verifyBadge = `<span class="px-2 py-0.5 rounded text-xs font-medium ${cls}" title="${esc(verify.cmd || "")}">Verify: ${esc(verify.status.toUpperCase())}</span>`;
       }
 
+      const fallbackBadge = isReview && !/^difftastic/i.test(data.engine || "")
+        ? `<span class="px-2 py-0.5 rounded text-xs badge-warn" title="${esc(data.engine || "")}">git diff fallback</span>`
+        : "";
+
+      const issueBadge = data.issue && data.issue.id && data.issue.url
+        ? `<a href="${esc(data.issue.url)}" target="_blank" rel="noopener" class="px-2 py-0.5 rounded text-xs font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--link)] hover:bg-[var(--accent)] whitespace-nowrap">${esc(data.issue.id)} ↗</a>`
+        : "";
+
       const headerMetrics = isReview
-        ? `${rev.totalFiles} files (${rev.plannedFiles} planned · ${rev.driftFiles} drift) · <span class="text-[var(--success)] font-mono">+${rev.totalAdded}</span> <span class="text-[var(--error)] font-mono">-${rev.totalRemoved}</span> · ${esc(rev.bindingMode)}`
+        ? `${rev.totalFiles} files · <span class="text-[var(--success)] font-mono">+${rev.totalAdded}</span> <span class="text-[var(--error)] font-mono">-${rev.totalRemoved}</span>${rev.driftFiles ? ` · <span class="px-1.5 py-0.5 rounded text-xs font-medium badge-warn">${rev.driftFiles} drift</span>` : ""}`
         : `${plan.steps.length} steps · ${plan.decisions.length} decisions`;
 
       const attentionPills = [
@@ -1367,105 +1740,64 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         return `<button data-attention="${id}" class="px-2.5 py-1 rounded text-xs font-medium border whitespace-nowrap ${active ? "layer-active" : "border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--accent)]"}">${esc(label)}</button>`;
       }).join("");
 
-      const layerStrip = data.layers.map(l => {
-        const c = layerCounts[l] || 0;
-        const active = state.layer === l;
-        const emptyCls = c === 0 && !active ? "opacity-45" : "";
-        return `<button data-layer="${esc(l)}" class="px-2 py-1 rounded border text-xs whitespace-nowrap flex items-center gap-1.5 ${active ? "layer-active" : "border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]"} ${emptyCls}">
-          <span>${esc(l)}</span><span class="font-mono opacity-80">${c}</span>
-        </button>`;
-      }).join("");
+      const activeLayers = data.layers.filter(l => (layerCounts[l] || 0) > 0 || state.layer === l);
+      const layerStrip = (state.layer ? `<button data-layer="" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)] text-xs whitespace-nowrap">All</button>` : "") +
+        activeLayers.map(l => {
+          const c = layerCounts[l] || 0;
+          const active = state.layer === l;
+          return `<button data-layer="${esc(l)}" class="px-2 py-1 rounded border text-xs whitespace-nowrap flex items-center gap-1.5 ${active ? "layer-active" : "border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]"}">
+            <span>${esc(l)}</span><span class="font-mono opacity-80">${c}</span>
+          </button>`;
+        }).join("");
 
       const deltaHtml = plan.deltaBullets && plan.deltaBullets.length
-        ? `<div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] space-y-1">
-             <div class="text-xs font-semibold text-[var(--primary)]">${esc(plan.deltaTitle || "Changed since previous revision")}</div>
-             <ul class="list-disc pl-5 text-xs space-y-0.5 text-[var(--foreground)]">${plan.deltaBullets.map(b => `<li>${inlineMd(b)}</li>`).join("")}</ul>
-           </div>`
+        ? `<section class="p-4 rounded-lg border border-[var(--card-border)] accent-primary bg-[var(--card)] space-y-1.5">
+             <div class="text-sm font-semibold text-[var(--primary)]">${esc(plan.deltaTitle || "Changed since previous revision")}</div>
+             <ul class="list-disc pl-5 text-xs space-y-1 text-[var(--foreground)]">${plan.deltaBullets.map(b => `<li>${inlineMd(b)}</li>`).join("")}</ul>
+           </section>`
         : "";
 
-      const metaRows = Object.entries(plan.meta || {}).map(([k, v]) =>
-        `<div class="grid grid-cols-1 sm:grid-cols-[120px_1fr] gap-1 text-xs">
-           <div class="font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">${esc(k)}</div>
-           <div class="min-w-0">${inlineMd(v)}</div>
-         </div>`
-      ).join("");
-
-      const decisionsHtml = plan.decisions && plan.decisions.length
-        ? `<div class="space-y-2">
-             <div class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">Decisions</div>
-             <div class="grid grid-cols-1 gap-2">
-               ${plan.decisions.map(d => {
-                 const flipped = Boolean(state.flipped[d.id]);
-                 return `<div class="p-3 rounded-lg border ${flipped ? "border-[var(--warning)]" : "border-[var(--card-border)]"} bg-[var(--card)] space-y-2">
-                   <div class="flex flex-wrap items-start justify-between gap-2">
-                     <div class="min-w-0">
-                       <span class="px-1.5 py-0.5 rounded text-xs font-mono font-semibold badge-core mr-1.5">${esc(d.id)}</span>
-                       <span class="font-semibold text-sm">${esc(d.title)}</span>
-                     </div>
-                     <div class="flex items-center gap-1 text-xs shrink-0">
-                       <button data-flip="${esc(d.id)}" data-val="0" class="px-2 py-0.5 rounded border ${!flipped ? "layer-active" : "border-[var(--border)] bg-[var(--background)]"}">Keep Default</button>
-                       <button data-flip="${esc(d.id)}" data-val="1" class="px-2 py-0.5 rounded border ${flipped ? "border-[var(--warning)] badge-warn font-medium" : "border-[var(--border)] bg-[var(--background)]"}">Flip to Alt</button>
-                     </div>
-                   </div>
-                   <div class="text-xs"><strong>Planned:</strong> ${inlineMd(d.default)}</div>
-                   ${d.alternative ? `<details class="text-xs"><summary class="text-[var(--muted-foreground)] hover:text-[var(--foreground)]"><span class="chev mr-1">▸</span>Alternative & Flip Impact</summary><div class="mt-1 pl-4 text-[var(--muted-foreground)]">${inlineMd(d.alternative)}</div></details>` : ""}
-                 </div>`;
-               }).join("")}
-             </div>
-           </div>`
-        : "";
+      const overviewHtml = renderOverviewSection(plan);
 
       const driftList = isReview ? (rev.drift || []).filter(d => !state.layer || d.layer === state.layer) : [];
       const driftHtml = isReview && driftList.length
-        ? `<div class="p-3 rounded-lg border border-[var(--warning)] bg-[var(--card)] space-y-2">
-             <div class="flex flex-wrap items-center justify-between gap-2">
-               <div class="flex items-center gap-2">
-                 <span class="px-2 py-0.5 rounded text-xs font-semibold badge-warn">Unplanned / Scope Drift</span>
-                 <span class="text-xs text-[var(--muted-foreground)]">${driftList.length} modified file(s) not claimed by any L1 step</span>
-               </div>
+        ? `<section class="space-y-3">
+             ${sectionHeader("accent-bar-warning", "Scope Drift", `<span class="px-1.5 py-0.5 rounded text-xs font-semibold badge-warn">${driftList.length}</span>`, "Modified files not claimed by any planned step")}
+             <div class="p-3 rounded-lg border border-[var(--warning)] accent-warning bg-[var(--card)] space-y-2">
+               ${driftList.map(d => renderDiffCard(d, "drift", "")).join("")}
              </div>
-             <div class="space-y-2">${driftList.map(d => renderDiffCard(d, "drift", false)).join("")}</div>
-           </div>`
+           </section>`
         : "";
 
       const visibleSteps = plan.steps.filter(s => stepMatchesLayer(s) && stepHasAttention(s));
-      const stepsHtml = visibleSteps.map(step => {
-        const open = stepDefaultOpen(step);
+      const stepsCardsHtml = visibleSteps.map(step => {
+        const imp = stepImportance(step);
+        const detailId = `step:${step.id}`;
+        const open = isOpen(detailId, stepDefaultOpen(step));
         const sm = isReview ? (rev.stepMeta[step.id] || {}) : {};
         const diffs = isReview ? (rev.stepDiffs[step.id] || []) : [];
         const peeks = !isReview ? (data.peeks[step.id] || []) : [];
         const sAdd = diffs.reduce((a, d) => a + (d.added || 0), 0);
         const sDel = diffs.reduce((a, d) => a + (d.removed || 0), 0);
         const noteKey = `step:${step.id}`;
-        const hasNote = Boolean(state.notes[noteKey]);
+        const hasNote = Boolean(state.notes[noteKey] && state.notes[noteKey].trim());
         const untouched = sm.untouched || [];
 
         const commitPills = (sm.commits || []).map(c =>
           `<span class="px-1.5 py-0.5 rounded text-xs font-mono bg-[var(--secondary)] text-[var(--code-foreground)]" title="${esc(c.subject)}">${esc(c.sha)}</span>`
         ).join("");
 
+        const filesLabel = isReview ? `Changed Files (${diffs.length})` : `Target Files (${peeks.length})`;
         const innerList = isReview
-          ? (diffs.length ? diffs.map(d => renderDiffCard(d, step.id, false)).join("") : `<div class="text-xs text-[var(--muted-foreground)]">No matched diffs for this step.</div>`)
-          : peeks.map(renderPeekCard).join("");
+          ? (diffs.length ? diffs.map(d => renderDiffCard(d, step.id, detailId)).join("") : `<div class="text-xs text-[var(--muted-foreground)]">No matched diffs for this step.</div>`)
+          : peeks.map(p => renderPeekCard(p, step.id)).join("");
 
-        const noteBlock = state.editingNote === noteKey
-          ? `<div class="flex gap-2 pt-2">
-               <input type="text" data-note-input="${esc(noteKey)}" value="${esc(state.notes[noteKey] || "")}" placeholder="Feedback for ${esc(step.id)}..." class="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]" />
-               <button data-note-save="${esc(noteKey)}" class="px-2.5 py-1 text-xs rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Save</button>
-             </div>`
-          : hasNote
-          ? `<div class="px-2.5 py-1.5 rounded bg-[var(--accent)] text-xs flex items-center justify-between gap-2">
-               <span><strong>Note:</strong> ${esc(state.notes[noteKey])}</span>
-               <button data-note-edit="${esc(noteKey)}" class="text-[var(--link)] underline">Edit</button>
-             </div>`
-          : "";
-
-        return `<details data-step-card="${esc(step.id)}" class="rounded-lg border border-[var(--card-border)] bg-[var(--card)] overflow-hidden" ${open ? "open" : ""}>
-          <summary class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-[var(--accent)]">
+        return `<details data-detail-id="${esc(detailId)}" class="rounded-lg border overflow-hidden ${stepCardClasses(imp)}" ${open ? "open" : ""}>
+          <summary class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 hover:bg-[var(--accent)]">
             <div class="flex flex-wrap items-center gap-2 min-w-0">
               <span class="chev text-[var(--muted-foreground)]">▸</span>
-              <span class="text-xs font-mono text-[var(--muted-foreground)]">#${esc(step.id)}</span>
-              <span class="font-semibold text-sm">${esc(step.title)}</span>
+              <span class="text-xs font-semibold text-[var(--muted-foreground)]">Step ${step.num}</span>
+              <span class="${imp === "mechanical" ? "font-medium text-sm" : "font-semibold text-sm"}">${esc(step.title)}</span>
               ${(step.tags || []).map(tagBadge).join("")}
               ${step.deviation ? `<span class="px-1.5 py-0.5 rounded text-xs badge-warn">Deviation</span>` : ""}
               ${untouched.length ? `<span class="px-1.5 py-0.5 rounded text-xs badge-warn">Untouched (${untouched.length})</span>` : ""}
@@ -1473,33 +1805,48 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             </div>
             <div class="flex items-center gap-2 text-xs shrink-0">
               ${isReview ? `<span class="font-mono text-[var(--success)]">+${sAdd}</span><span class="font-mono text-[var(--error)]">-${sDel}</span><span class="text-[var(--muted-foreground)]">${diffs.length} file(s)</span>` : `<span class="text-[var(--muted-foreground)]">${peeks.length} target(s)</span>`}
-              <button type="button" data-note-edit="${esc(noteKey)}" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--accent)]">${hasNote ? "Edit Note" : "+ Note"}</button>
+              <button type="button" data-note-edit="${esc(noteKey)}" data-open-ids="${esc(detailId)}" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--accent)]">${hasNote ? "Edit Note" : "+ Note"}</button>
             </div>
           </summary>
-          <div class="px-4 pb-3.5 pt-2 border-t border-[var(--card-border)] space-y-2.5">
-            ${step.bullets.length ? `<ul class="list-disc pl-5 text-xs space-y-1">${step.bullets.map(b => `<li>${inlineMd(b)}</li>`).join("")}</ul>` : ""}
-            ${step.risk ? `<div class="px-2.5 py-1.5 rounded text-xs badge-risk"><strong>Risk:</strong> ${inlineMd(step.risk)}</div>` : ""}
-            ${step.deviation ? `<div class="px-2.5 py-1.5 rounded text-xs badge-warn"><strong>Deviation:</strong> ${inlineMd(step.deviation)}</div>` : ""}
-            ${untouched.length ? `<div class="px-2.5 py-1.5 rounded text-xs badge-warn"><strong>Planned but Untouched:</strong> ${untouched.map(u => `<code class="font-mono">${esc(u)}</code>`).join(", ")}</div>` : ""}
-            ${noteBlock}
-            <div class="space-y-1.5 pt-1">${innerList}</div>
+          <div class="px-4 pb-4 pt-3 border-t border-[var(--card-border)] space-y-3">
+            ${step.bullets.length ? `<ul class="list-disc pl-5 text-xs space-y-1 leading-relaxed">${step.bullets.map(b => `<li>${inlineMd(b)}</li>`).join("")}</ul>` : ""}
+            ${step.risk ? `<div class="px-3 py-2 rounded text-xs badge-risk"><strong>Risk:</strong> ${inlineMd(step.risk)}</div>` : ""}
+            ${step.deviation ? `<div class="px-3 py-2 rounded text-xs badge-warn"><strong>Deviation:</strong> ${inlineMd(step.deviation)}</div>` : ""}
+            ${untouched.length ? `<div class="px-3 py-2 rounded text-xs badge-warn"><strong>Planned but Untouched:</strong> ${untouched.map(u => `<code class="font-mono">${esc(u)}</code>`).join(", ")}</div>` : ""}
+            ${renderNoteBlock(noteKey, `Feedback for Step ${step.num}...`)}
+            <div class="space-y-2 pt-2 border-t border-[var(--border)]">
+              <div class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">${filesLabel}</div>
+              <div class="space-y-1.5">${innerList}</div>
+            </div>
           </div>
         </details>`;
       }).join("");
+
+      const stepsSectionTitle = isReview ? "Changes by Step" : "Execution Steps";
+      const stepsSectionSub = state.layer ? `Filtered: ${state.layer}` : (isReview ? "Click any file for AST diff" : "Click any target for source peek");
+      const stepsSectionHtml = `<section class="space-y-3">
+        ${sectionHeader("accent-bar-primary", stepsSectionTitle, `<span class="px-1.5 py-0.5 rounded text-xs badge-mech">${visibleSteps.length}</span>`, stepsSectionSub)}
+        <div class="space-y-3">${stepsCardsHtml || `<div class="p-4 rounded border border-[var(--border)] text-xs text-[var(--muted-foreground)]">No steps match the current filter.</div>`}</div>
+      </section>`;
+
+      const mainSectionsHtml = isReview
+        ? [overviewHtml, driftHtml, stepsSectionHtml, renderDecisionsSection(plan, true)].join("\n")
+        : [deltaHtml, overviewHtml, renderDecisionsSection(plan, false), stepsSectionHtml].join("\n");
 
       const flipCount = Object.values(state.flipped).filter(Boolean).length;
       const noteCount = Object.values(state.notes).filter(v => v && v.trim()).length;
 
       app.innerHTML = `
-        <header class="sticky-top border-b border-[var(--card-border)] px-4 py-3 space-y-2.5">
+        <header class="sticky-top border-b border-[var(--card-border)] px-4 sm:px-6 py-3 space-y-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-2 min-w-0">
               <span class="px-2 py-0.5 rounded text-xs font-bold ${isReview ? "badge-test" : "badge-core"}">${isReview ? "REVIEW" : "PLAN"}</span>
-              <h1 class="text-base font-bold truncate">${esc(plan.title)}</h1>
-              <span class="px-2 py-0.5 rounded text-xs bg-[var(--secondary)] text-[var(--muted-foreground)] font-mono">${esc(data.engine)}</span>
+              ${issueBadge}
+              <h1 class="text-base font-bold tracking-tight truncate">${esc(plan.title)}</h1>
+              ${fallbackBadge}
               ${verifyBadge}
             </div>
-            <div class="text-xs text-[var(--muted-foreground)]">${headerMetrics}</div>
+            <div class="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">${headerMetrics}</div>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-1.5">${attentionPills}</div>
@@ -1510,24 +1857,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               <button data-expand="0" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">Collapse All</button>
             </div>
           </div>
-          <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">${layerStrip}</div>
+          ${activeLayers.length ? `<div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">${layerStrip}</div>` : ""}
         </header>
 
-        <main class="px-4 py-4 space-y-4">
-          ${deltaHtml}
-          <section class="p-3.5 rounded-lg border border-[var(--card-border)] bg-[var(--card)] space-y-2">
-            <div class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">L0 · Review Header</div>
-            <div class="space-y-1.5">${metaRows}</div>
-          </section>
-          ${decisionsHtml}
-          ${driftHtml}
-          <section class="space-y-2.5">
-            <div class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">L1 · Semantic Steps ${state.layer ? `· Filtered: ${esc(state.layer)}` : ""}</div>
-            ${stepsHtml || `<div class="p-4 rounded border border-[var(--border)] text-xs text-[var(--muted-foreground)]">No steps match the current filter.</div>`}
-          </section>
+        <main class="px-4 sm:px-6 py-6 space-y-8">
+          ${mainSectionsHtml}
         </main>
 
-        <footer class="sticky-bot border-t border-[var(--card-border)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <footer class="sticky-bot border-t border-[var(--card-border)] px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2 text-xs">
             <button data-verdict="approve" class="px-2.5 py-1 rounded border font-medium ${state.verdict === "approve" ? "badge-test border-[var(--success)]" : "border-[var(--border)] bg-[var(--background)]"}">Approve</button>
             <button data-verdict="changes" class="px-2.5 py-1 rounded border font-medium ${state.verdict === "changes" ? "badge-risk border-[var(--error)]" : "border-[var(--border)] bg-[var(--background)]"}">Request Changes</button>
@@ -1548,20 +1885,30 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </div>` : ""}
       `;
 
-      // Bind handlers
+      // Handlers
       app.querySelectorAll("[data-attention]").forEach(btn => btn.addEventListener("click", () => {
-        state.attention = btn.getAttribute("data-attention"); render();
+        state.attention = btn.getAttribute("data-attention");
+        for (const k of Object.keys(state.openMap)) {
+          if (k.startsWith("step:")) delete state.openMap[k];
+        }
+        render({ skipSnapshot: true });
       }));
       app.querySelectorAll("[data-layer]").forEach(btn => btn.addEventListener("click", () => {
         const l = btn.getAttribute("data-layer");
-        state.layer = state.layer === l ? null : l; render();
+        state.layer = !l || state.layer === l ? null : l;
+        render();
       }));
       app.querySelectorAll("[data-diffview]").forEach(btn => btn.addEventListener("click", () => {
-        state.diffView = btn.getAttribute("data-diffview"); render();
+        state.diffView = btn.getAttribute("data-diffview");
+        render();
       }));
       app.querySelectorAll("[data-expand]").forEach(btn => btn.addEventListener("click", () => {
         const open = btn.getAttribute("data-expand") === "1";
-        app.querySelectorAll("main details").forEach(d => { d.open = open; });
+        app.querySelectorAll("main details").forEach(d => {
+          d.open = open;
+          const id = d.getAttribute("data-detail-id");
+          if (id) state.openMap[id] = open;
+        });
       }));
       app.querySelectorAll("[data-flip]").forEach(btn => btn.addEventListener("click", () => {
         const id = btn.getAttribute("data-flip");
@@ -1571,7 +1918,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         render();
       }));
       app.querySelectorAll("[data-verdict]").forEach(btn => btn.addEventListener("click", () => {
-        state.verdict = btn.getAttribute("data-verdict"); render();
+        state.verdict = btn.getAttribute("data-verdict");
+        render();
       }));
       app.querySelectorAll("[data-copy]").forEach(btn => btn.addEventListener("click", ev => {
         ev.preventDefault(); ev.stopPropagation();
@@ -1579,16 +1927,52 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }));
       app.querySelectorAll("[data-note-edit]").forEach(btn => btn.addEventListener("click", ev => {
         ev.preventDefault(); ev.stopPropagation();
-        state.editingNote = btn.getAttribute("data-note-edit"); render();
+        snapshotOpenState();
+        const openIds = (btn.getAttribute("data-open-ids") || "").split(",").filter(Boolean);
+        for (const id of openIds) state.openMap[id] = true;
+        state.editingNote = btn.getAttribute("data-note-edit");
+        render({ skipSnapshot: true });
         const inp = app.querySelector("[data-note-input]");
-        if (inp) inp.focus();
+        if (inp) {
+          inp.focus();
+          inp.scrollIntoView({ block: "nearest" });
+        }
       }));
       app.querySelectorAll("[data-note-save]").forEach(btn => btn.addEventListener("click", ev => {
         ev.preventDefault(); ev.stopPropagation();
         const key = btn.getAttribute("data-note-save");
         const inp = app.querySelector(`[data-note-input="${CSS.escape(key)}"]`);
-        if (inp) state.notes[key] = inp.value;
-        state.editingNote = null; render();
+        if (inp) {
+          const val = inp.value.trim();
+          if (val) state.notes[key] = val;
+          else delete state.notes[key];
+        }
+        state.editingNote = null;
+        render();
+      }));
+      app.querySelectorAll("[data-note-cancel]").forEach(btn => btn.addEventListener("click", ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        state.editingNote = null;
+        render();
+      }));
+      app.querySelectorAll("[data-note-del]").forEach(btn => btn.addEventListener("click", ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        delete state.notes[btn.getAttribute("data-note-del")];
+        render();
+      }));
+      app.querySelectorAll("[data-note-input]").forEach(inp => inp.addEventListener("keydown", ev => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") {
+          const key = inp.getAttribute("data-note-input");
+          const val = inp.value.trim();
+          if (val) state.notes[key] = val;
+          else delete state.notes[key];
+          state.editingNote = null;
+          render();
+        } else if (ev.key === "Escape") {
+          state.editingNote = null;
+          render();
+        }
       }));
       const cf = document.getElementById("copy-feedback-btn");
       if (cf) cf.addEventListener("click", () => {
@@ -1672,6 +2056,49 @@ def resolve_default_head(repo: Path) -> str:
     return "WORKTREE" if r.stdout.strip() else "HEAD"
 
 
+def _extract_sres_id(text: str, allow_compact: bool = False) -> str | None:
+    if not text:
+        return None
+    pat = r"\bsres?-?(\d+)\b" if allow_compact else r"\bSRES?-(\d+)\b"
+    m = re.search(pat, text, re.IGNORECASE)
+    if not m:
+        return None
+    return f"SRES-{int(m.group(1))}"
+
+
+def detect_linear_issue(
+    plan: ParsedPlan,
+    repo: Path,
+    explicit: str | None = None,
+    commits: list[dict[str, Any]] | None = None,
+) -> dict[str, str] | None:
+    candidates: list[tuple[str, bool]] = []
+    if explicit:
+        candidates.append((explicit, True))
+    meta = plan.meta or {}
+    for k in ("issue", "linear"):
+        if meta.get(k):
+            candidates.append((meta[k], True))
+    candidates.append((plan.title, False))
+    for k, v in meta.items():
+        if k not in ("issue", "linear"):
+            candidates.append((v, False))
+    br = run_cmd(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=repo)
+    if br.returncode == 0:
+        branch = br.stdout.decode("utf-8", errors="replace").strip()
+        if branch and branch != "HEAD":
+            candidates.append((branch, True))
+    if commits:
+        for c in commits:
+            candidates.append((c.get("subject", ""), False))
+
+    for text, allow_compact in candidates:
+        issue_id = _extract_sres_id(text, allow_compact=allow_compact)
+        if issue_id:
+            return {"id": issue_id, "url": f"https://linear.app/sres/issue/{issue_id}"}
+    return None
+
+
 def build_payload(
     plan_path: Path,
     mode: str,
@@ -1682,13 +2109,16 @@ def build_payload(
     verify_status: str = "",
     verify_cmd: str = "",
     verify_note: str = "",
+    issue: str | None = None,
 ) -> dict[str, Any]:
     plan = parse_plan_markdown(plan_path.read_text(encoding="utf-8"), repo)
     gh_base = git_remote_github_base(repo)
     if mode == "plan":
+        issue_obj = detect_linear_issue(plan, repo, explicit=issue, commits=None)
         return {
             "mode": "plan",
             "engine": f"source peeks ({plan_ref or 'worktree'})",
+            "issue": issue_obj,
             "layers": SRES_LAYERS,
             "plan": plan_to_dict(plan),
             "peeks": build_peeks(plan, repo, plan_ref, gh_base),
@@ -1698,9 +2128,11 @@ def build_payload(
     base = base_rev or resolve_default_base(repo)
     head = head_rev or resolve_default_head(repo)
     review = build_review_data(plan, repo, base, head, difft_cmd, gh_base)
+    issue_obj = detect_linear_issue(plan, repo, explicit=issue, commits=review.get("commits"))
     return {
         "mode": "review",
         "engine": engine_ver,
+        "issue": issue_obj,
         "layers": SRES_LAYERS,
         "plan": plan_to_dict(plan),
         "review": review,
@@ -1833,7 +2265,18 @@ def run_self_test() -> int:
         assert fb_payload["review"]["bindingMode"] == "path-fallback"
         assert len(fb_payload["review"]["stepDiffs"]["step-1"]) == 1
 
-        # 5. Test HTML escaping & generative_ui hygiene
+        # 5. Test Linear issue detection
+        assert detect_linear_issue(ParsedPlan(title="Fix bug (SRES-42)"), repo) == {
+            "id": "SRES-42",
+            "url": "https://linear.app/sres/issue/SRES-42",
+        }
+        assert detect_linear_issue(ParsedPlan(title="Legacy SRE-7 alias"), repo) == {
+            "id": "SRES-7",
+            "url": "https://linear.app/sres/issue/SRES-7",
+        }
+        assert detect_linear_issue(ParsedPlan(title="No ticket here"), repo) is None
+
+        # 6. Test HTML escaping, colgroup, noise removal & generative_ui hygiene
         rendered = render_html(rev_payload)
         m = re.search(r'<script id="plan-data" type="application/json">(.*?)</script>', rendered, re.DOTALL)
         assert m is not None
@@ -1843,6 +2286,9 @@ def run_self_test() -> int:
         loaded = json.loads(json_blob)
         assert loaded["plan"]["title"] == "Sample </script> Plan"
         assert ":root" not in rendered
+        assert "<colgroup>" in rendered
+        assert "commit-tagged" not in rendered.split('<script id="plan-data"')[0]
+        assert "data.engine" in rendered and "git diff fallback" in rendered
         for forbidden in ("bg-slate-", "text-white", "bg-gray-", "bg-zinc-", "text-black"):
             assert forbidden not in rendered, f"forbidden color class: {forbidden}"
         scripts = re.findall(r'<script[^>]+src="([^"]+)"', rendered)
@@ -1855,6 +2301,34 @@ def run_self_test() -> int:
             js_path.write_text("\n".join(js_blocks), encoding="utf-8")
             nr = run_cmd([node, "--check", str(js_path)])
             assert nr.returncode == 0, f"JS syntax error: {nr.stderr.decode('utf-8', errors='replace')}"
+
+            hl_match = re.search(r"// @hl-start\s*(.*?)\s*// @hl-end", js_blocks[0], re.DOTALL)
+            assert hl_match is not None, "missing @hl-start/@hl-end markers"
+            hl_test = (
+                hl_match.group(1)
+                + "\n"
+                + r"""
+const rustOut = renderSegs(
+  [{ t: "pub fn foo() -> DebugEventCollectorRef<", c: false }, { t: "MainBusEvent", c: true }, { t: "> {}", c: false }],
+  "diff-tok-add",
+  detectLang("src/dma.rs", "Rust")
+);
+if (!rustOut.includes("syn-kw") || !rustOut.includes("syn-ty") || !rustOut.includes("diff-tok-add") || !rustOut.includes("&lt;") || !rustOut.includes("&gt;")) {
+  throw new Error("Rust highlight test failed: " + rustOut);
+}
+const pyOut = renderHighlightedLine('def run(x="hi & bye"): # note', detectLang("a.py", ""));
+if (!pyOut.includes("syn-kw") || !pyOut.includes("syn-fn") || !pyOut.includes("syn-str") || !pyOut.includes("syn-cmt") || !pyOut.includes("&amp;")) {
+  throw new Error("Python highlight test failed: " + pyOut);
+}
+console.log("HL_OK");
+"""
+            )
+            hl_path = Path(td) / "hl_test.js"
+            hl_path.write_text(hl_test, encoding="utf-8")
+            hr = run_cmd([node, str(hl_path)])
+            assert hr.returncode == 0 and b"HL_OK" in hr.stdout, (
+                f"JS highlight test failed: {hr.stderr.decode('utf-8', errors='replace')}"
+            )
 
     print(f"PASS (difft available: {difft_available})")
     return 0
@@ -1872,6 +2346,7 @@ def main() -> int:
     ap.add_argument("--verify-status", default="", choices=("", "pass", "fail", "running", "pending"))
     ap.add_argument("--verify-cmd", default="")
     ap.add_argument("--verify-note", default="")
+    ap.add_argument("--issue", default=None, help="Explicit Linear issue ID override (e.g. SRES-42)")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
 
@@ -1891,6 +2366,7 @@ def main() -> int:
         verify_status=args.verify_status,
         verify_cmd=args.verify_cmd,
         verify_note=args.verify_note,
+        issue=args.issue,
     )
     out_html = render_html(payload)
     if not args.out or args.out == "-":
