@@ -101,7 +101,7 @@ Capture mid-frame MMIO with `Debugger` `EventFilter` log points, not a device-sp
 - `.agents/skills/code-review/SKILL.md` — independent code-owner review via a readonly subagent. Checks: `.agents/skills/code-review/references/review-guide.md`.
 - `.agents/skills/write-plan/SKILL.md` — 2-layer (L0 + L1) implementation plans and post-implementation semantic reviews via the dual-mode HTML Explorer.
 - `.agents/skills/linear/SKILL.md` — Linear team, `SRES-#` identifiers, comments, and MCP tools.
-- `.agents/skills/fix-linear-issue/SKILL.md` — end-to-end `/fix-linear-issue` workflow (fetch → plan → review → approve → Linear sync → implement → test → code-review → walkthrough).
+- `.agents/skills/fix-linear-issue/SKILL.md` — end-to-end `/fix-linear-issue` workflow (intake/scout → L0+L1 plan & approve → implement, test & code-review → semantic review & Linear summary).
 - `.agents/skills/write-agents-docs/SKILL.md` — follow it when editing any `AGENTS.md` or `//!` file header.
 - `.agents/skills/agent-retro/SKILL.md` — only when the user asks to retro a conversation. Suggest only; apply `AGENTS.md` edits with `write-agents-docs`. Skip for implementation plans, issues, and ordinary coding.
 - `.agents/skills/health-audit/SKILL.md` — periodic housekeeping: agent/skill files, crate/toolchain freshness, CI alignment and speed.

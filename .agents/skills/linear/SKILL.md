@@ -1,6 +1,6 @@
 ---
 name: linear
-description: "How this project uses Linear: SRES team, SRES-N identifiers, linear_linear MCP tools, issue workflows, Antigravity conversation sync, side-panel issue display, and plan sync. Use when the user mentions Linear, SRES-N, starting work on an issue, posting on an issue, or changing issue status. Do not use to review a diff (code-review), author AGENTS.md (write-agents-docs), retro a conversation (agent-retro), or run housekeeping (health-audit)."
+description: "How this project uses Linear: SRES team, SRES-N identifiers, linear_linear MCP tools, issue workflows, Antigravity conversation sync, side-panel issue display, and plan sync. Use when the user mentions Linear, SRES-N, starting work on an issue, posting on an issue, or changing issue status. Do not use to fix an issue end-to-end via /fix-linear-issue (fix-linear-issue), review a diff (code-review), author AGENTS.md (write-agents-docs), retro a conversation (agent-retro), or run housekeeping (health-audit)."
 ---
 
 # Linear
@@ -9,9 +9,9 @@ Project facts and end-to-end Antigravity workflow for Linear. Git, tests, and un
 
 ## When
 
-Use when the user mentions Linear, `SRES-N`, starting work on an issue, posting a plan/update/comment on an issue, or changing issue status.
+Use when the user mentions Linear, `SRES-N`, starting work on an issue, posting a plan/update/comment on an issue, or changing issue status. (When fixing an issue end-to-end, [../fix-linear-issue/SKILL.md](../fix-linear-issue/SKILL.md) orchestrates and composes this skill.)
 
-Do not use to review a PR (`code-review`), write `AGENTS.md` (`write-agents-docs`), retro a conversation (`agent-retro`), or run housekeeping (`health-audit`).
+Do not use to review a PR (`code-review`), author standalone plans/reviews (`write-plan`), write `AGENTS.md` (`write-agents-docs`), retro a conversation (`agent-retro`), or run housekeeping (`health-audit`).
 
 ## Project
 
@@ -69,17 +69,16 @@ Use the configured `linear_linear` MCP server tools (authenticate in Plugins Man
 
 1. **Fetch full context**: Call `RetrieveEntities` once for `SRES-N` using the verified `selectByType.Issue` payload above; only fetch a `Document` / call `ListDocuments` if `documents` is non-empty and you need full doc content. Read comments oldest-first when reconstructing history.
 2. **Rename & tag this conversation**: Run [scripts/tag_conversation.sh](./scripts/tag_conversation.sh) `SRES-N "<short issue title>"` directly (no need to read the script first) so the conversation is titled `[SRES-N] <short issue title>` and tagged `["linear", "SRES-N"]` for instant `Ctrl+K` / `Cmd+K` lookup in Antigravity. The `SessionStart` hook already sets `tags: ["linear", "SRES-N"]` on matching branches; this script also sets the display title.
-3. **Surface the issue in the Side Panel**:
-   - Create a user-facing Markdown artifact `<artifactDir>/SRES-N.md` (`UserFacing: true`, `RequestFeedback: false`) summarizing status, priority, branch name, description, acceptance criteria, related issues, key comments, and the clickable Linear URL (`https://linear.app/sres/issue/SRES-N`). This pins the issue in the Overview panel and lets the user highlight requirements and attach inline **Comments** to steer work.
-   - **Option 4.C (Built-in Browser tab)**: When the user wants the live Linear UI beside the chat (or asks to open the issue in the side panel), open `https://linear.app/sres/issue/SRES-N` via the `browser` subagent so the live Linear page stays open in a Side Panel browser tab.
+3. **Issue link & optional Side Panel view**:
+   - When drafting a plan or review, include `SRES-N` so `render_plan_html.py` links `https://linear.app/sres/issue/SRES-N` directly in the Explorer header (do not create a duplicate `<artifactDir>/SRES-N.md`).
+   - Only create `<artifactDir>/SRES-N.md` (`UserFacing: true`, `RequestFeedback: false`) when summarizing/triaging an issue standalone without a plan, or open `https://linear.app/sres/issue/SRES-N` via the `browser` subagent when the user asks for the live Linear UI beside the chat.
 4. **Branch & status**: Prefer the issue's `gitBranchName` when creating a work branch from `origin/main`. Set issue status to `In Progress` via `UpdateIssue` when starting implementation.
 
-### 2. Syncing Plans to Linear
+### 2. Syncing Plans to Linear (On Explicit Request Only)
 
-When an implementation plan is drafted or approved for `SRES-N`:
-- Attach or update a Linear sub-document on the issue via `CreateDocument` (or `UpdateDocument` if one already exists under `ListDocuments`) with `parent: {"type": "Issue", "id": "SRES-N"}` and title `Implementation Plan (SRES-N)`.
-- Follow `.agents/skills/write-plan/SKILL.md` L0+L1 format: sync Markdown only (not HTML), and convert any `<details>` blocks to Linear `+++` collapsible syntax.
-- Include the **Session Footer** (below) at the bottom of the document.
+Do not automatically attach plan documents to Linear during normal issue work. When the user explicitly asks to publish a plan to Linear:
+- Attach or update `Implementation Plan (SRES-N)` via `CreateDocument` / `UpdateDocument` with `parent: {"type": "Issue", "id": "SRES-N"}`.
+- Follow `.agents/skills/write-plan/SKILL.md` L0+L1 format: sync Markdown only (never HTML), convert `<details>` blocks to Linear `+++` collapsible syntax, and include the **Session Footer** below.
 
 ### 3. Syncing Progress & Completed Work to Linear
 

@@ -27,7 +27,7 @@ Do not use this skill for Bugbot or security review (those have their own subage
 2. Launch **exactly one** readonly subagent (wait for it to complete; do not resume — always a fresh subagent). Do not review the diff yourself while it runs.
    - Role/description: `SRES code review`
    - Type: `code-reviewer` if available; otherwise a readonly research/general-purpose subagent
-   - Model: `inherit` unless the user named a model
+   - Model: `inherit` unless the user or calling skill named a model (e.g. `fix-linear-issue` pins `pro`)
    - Prompt: the template below, filled in. Subagents do not see this conversation; the prompt is the whole brief.
 3. Read the report. Reject and re-launch once if the report is missing `## Verdict`, mixes blockers with nits, or lacks file:line citations on findings. Do not re-launch to argue with a finding that matches the guide.
 4. Consume the report (next section). Do not paste the review guide into the user-facing reply.

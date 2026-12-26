@@ -1,11 +1,11 @@
 ---
 name: write-plan
-description: "Write scannable 2-layer (L0 + L1) implementation plans and post-implementation semantic reviews with the dual-mode HTML Explorer (source peeks in plan mode, difftastic AST diffs in review mode). Use when drafting/revising an implementation plan or presenting a completed change walkthrough. Do not use for independent owner code review (code-review), AGENTS.md authorship (write-agents-docs), Linear lookups/status changes (linear), conversation retros (agent-retro), or periodic housekeeping (health-audit)."
+description: "Write scannable 2-layer (L0 + L1) implementation plans and post-implementation semantic reviews with the dual-mode HTML Explorer (source peeks in plan mode, difftastic AST diffs in review mode). Use when drafting/revising an implementation plan or presenting a completed change walkthrough. Do not use for end-to-end Linear issue execution (fix-linear-issue), independent owner code review (code-review), AGENTS.md authorship (write-agents-docs), Linear lookups/status changes (linear), conversation retros (agent-retro), or periodic housekeeping (health-audit)."
 ---
 
 # Write Plan & Semantic Review
 
-Scope: human-facing implementation plans (`implementation_plan.md`) and post-implementation semantic review walkthroughs, backed by `scripts/render_plan_html.py`. Not in scope: independent readonly PR review (`code-review`), `AGENTS.md` / `//!` docs (`write-agents-docs`), Linear workflow (`linear`), retros (`agent-retro`), or housekeeping (`health-audit`).
+Scope: human-facing implementation plans (`implementation_plan.md`) and post-implementation semantic review walkthroughs, backed by `scripts/render_plan_html.py`. Composed by [../fix-linear-issue/SKILL.md](../fix-linear-issue/SKILL.md) for end-to-end issue work. Not in scope: independent readonly PR review (`code-review`), `AGENTS.md` / `//!` docs (`write-agents-docs`), Linear MCP lookups (`linear`), retros (`agent-retro`), or housekeeping (`health-audit`).
 
 ## 1. Tiered Sizing
 
