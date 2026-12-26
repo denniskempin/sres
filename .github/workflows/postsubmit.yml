@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  packages: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -18,83 +17,56 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  LIBGL_ALWAYS_SOFTWARE: 1
+  WGPU_BACKEND: gl,vulkan
 
 jobs:
-  # Every job runs inside the prebuilt CI container (`ghcr.io/denniskempin/sres-ci:latest`).
+  # Every job runs inside the Nix devShell defined in `flake.nix`.
   health:
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/denniskempin/sres-ci:latest
-      options: --user 0:0
     timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb # v3
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # TODO: Remove this fallback step once `ghcr.io/denniskempin/sres-ci:latest`
-      # is rebuilt on `main` with `git`, `cargo-deny`, and `cargo-vet` from `.devcontainer/Dockerfile`.
-      - name: Install cargo-deny, cargo-vet, and git if missing from CI image
-        run: |
-          if ! command -v git >/dev/null 2>&1; then
-            apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
-          fi
-          if ! command -v cargo-deny >/dev/null 2>&1; then
-            DENY_VERSION=0.22.1
-            triple="x86_64-unknown-linux-musl"
-            deny_sha256="13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d"
-            curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/cargo-deny.tar.gz \
-              "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/cargo-deny-${DENY_VERSION}-${triple}.tar.gz"
-            echo "${deny_sha256}  /tmp/cargo-deny.tar.gz" | sha256sum -c -
-            tar -xzf /tmp/cargo-deny.tar.gz -C /usr/local/bin --strip-components=1 "cargo-deny-${DENY_VERSION}-${triple}/cargo-deny"
-            rm /tmp/cargo-deny.tar.gz
-          fi
-          if ! command -v cargo-vet >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/cargo-vet.tar.xz \
-              https://github.com/mozilla/cargo-vet/releases/download/v0.10.4/cargo-vet-x86_64-unknown-linux-gnu.tar.xz
-            echo "e367f8ac156208711511274abab0c309e19ed0f11ef2bbe8a7b0294f824cb032  /tmp/cargo-vet.tar.xz" | sha256sum -c -
-            tar -xJf /tmp/cargo-vet.tar.xz --strip-components=1 -C /usr/local/bin \
-              cargo-vet-x86_64-unknown-linux-gnu/cargo-vet
-            rm /tmp/cargo-vet.tar.xz
-          fi
-
       - name: Format, Clippy, Deny, and Vet
-        run: ./check-all.sh fmt clippy deny vet
+        run: nix develop --command ./check-all.sh fmt clippy deny vet
 
   test:
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/denniskempin/sres-ci:latest
-      options: --user 0:0
     timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb # v3
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Tests
-        run: ./check-all.sh test
+        run: nix develop --command ./check-all.sh test
 
   wasm:
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/denniskempin/sres-ci:latest
-      options: --user 0:0
     timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb # v3
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: wasm
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: WASM check
-        run: ./check-all.sh wasm
+        run: nix develop --command ./check-all.sh wasm
 
   # Single required check for pull requests targeting main.
   # Keep this job id stable; `.github/rulesets/require-postsubmit.json` requires it.
@@ -114,13 +86,9 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [required]
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/denniskempin/sres-ci:latest
-      options: --user 0:0
     timeout-minutes: 25
     permissions:
       contents: read
-      packages: read
       pages: write
       id-token: write
     defaults:
@@ -128,6 +96,8 @@ jobs:
         working-directory: ./sres_egui
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb # v3
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: wasm
@@ -136,11 +106,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/trunk
-          key: trunk-tools-${{ hashFiles('Cargo.lock', '.devcontainer/Dockerfile') }}
+          key: trunk-tools-${{ hashFiles('Cargo.lock', 'flake.lock') }}
           restore-keys: trunk-tools-
 
       - name: Build
-        run: NO_COLOR=true trunk build --locked --public-url=https://denniskempin.github.io/sres/
+        run: NO_COLOR=true nix develop .. --command trunk build --locked --public-url=https://denniskempin.github.io/sres/
 
       - name: Setup Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6

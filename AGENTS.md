@@ -12,15 +12,17 @@ SRES is a SNES emulator in Rust.
 
 ## Commands
 
-- Build: `cargo build`
-- Run (headless): `DISPLAY=:1 cargo run`
+Run build, lint, test, and check commands inside the Nix dev shell (`nix develop` or `direnv` via `.envrc`). Do not install system packages manually.
+
+- Build: `nix develop --command cargo build`
+- Run (headless): `DISPLAY=:1 nix develop --command cargo run`
 - Lint: `cargo clippy --workspace --all-targets --locked`
 - Supply chain: `cargo deny check` and `cargo vet --locked`
 - Format: `cargo fmt --all -- --check`
 - Test: `cargo nextest run --workspace --locked` (or `cargo test`)
-- Full check: `./check-all.sh` (same commands as CI; subset: `fmt`, `clippy`, `deny`, `vet`, `test`, `wasm`)
-- Fix: `./fix-all.sh`
-- CI: `.github/workflows/postsubmit.yml` (`health`/`test`/`wasm` on PRs and `main`; Pages `deploy` on `main` after `required`). Jobs run `check-all.sh` inside `.devcontainer/Dockerfile` `ci` target (`ghcr.io/denniskempin/sres-ci`, published with `ghcr.io/denniskempin/sres-dev` by `.github/workflows/dev-image.yml`).
+- Full check: `nix develop --command ./check-all.sh` (same commands as CI; subset: `fmt`, `clippy`, `deny`, `vet`, `test`, `wasm`)
+- Fix: `nix develop --command ./fix-all.sh`
+- CI: `.github/workflows/postsubmit.yml` (`health`/`test`/`wasm` on PRs and `main`; Pages `deploy` on `main` after `required`). Jobs run `check-all.sh` inside `nix develop`.
 
 ## Architecture Overview
 
@@ -109,12 +111,12 @@ Each module and test directory under `sres_emulator/` and `sres_egui/src` has it
 ## Environment Gotchas
 
 - **Nightly Rust**: Required. `rust-toolchain.toml` specifies channel.
-- **Dev container**: `.devcontainer/` (DevPod / Dev Containers) provides the `rust-toolchain.toml` toolchain, `cargo-nextest`, `cargo-deny`, `cargo-vet`, `trunk`, and Linux GUI/audio libraries (widget snapshots use `egui_software_backend` and need no GPU). Persists `/cargo`, `/target`, and `/home/dev/.gemini` in named volumes. Outside the container on Linux, `apt install libasound2-dev libxkbcommon-x11-0`.
+- **Nix dev shell**: `flake.nix` (and `.envrc` for `direnv`) provides `rustup`, `cargo-nextest`, `cargo-deny`, `cargo-vet`, `trunk`, `xvfb-run`, and Linux GUI/audio libraries (widget snapshots use `egui_software_backend` and need no GPU). Always use `nix develop` (or `nix develop --command ...`) instead of manually installing system packages.
 - **Binary test assets**: `.sfc`, `.xz`, `.png`, `.wav` are committed directly to git (LFS was removed in `309c47b`). Missing files fail the test; Cargo does not reassemble.
 - **bass**: Assembler for committed test ROM sources (`arch snes.cpu` / `arch snes.smp`). Test drivers load `.sfc` only.
 - **cargo-deny / cargo-vet**: `deny.toml` checks advisories, licenses, bans, and sources (`cargo deny check`); `supply-chain/` tracks `safe-to-run` crate audits (`cargo vet --locked`).
 - **cargo-nextest**: Preferred runner. `-E` uses nextest expression syntax (`|` is OR, `+` is AND).
-- **trunk**: WASM bundler for `trunk serve` and Pages deploys (`cargo install --locked trunk` outside the container). `./check-all.sh wasm` runs `cargo check --target wasm32-unknown-unknown`.
+- **trunk**: WASM bundler for `trunk serve` and Pages deploys (provided by `nix develop`). `./check-all.sh wasm` runs `cargo check --target wasm32-unknown-unknown`.
 
 ## Cursor Cloud specific instructions
 
