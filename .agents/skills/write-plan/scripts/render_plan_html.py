@@ -909,24 +909,28 @@ def build_review_data(
 
     # First pass: commit-tagged steps
     for s in plan.steps:
-        sc = step_commits[s.id]
+        sc = sorted(
+            (c for c in step_commits[s.id] if c["sha"] in commit_index),
+            key=lambda c: commit_index[c["sha"]],
+        )
         if not sc:
             continue
-        indices = sorted(commit_index[c["sha"]] for c in sc if c["sha"] in commit_index)
-        contiguous = bool(indices) and indices == list(range(indices[0], indices[-1] + 1))
+        sc_shas = {c["sha"] for c in sc}
+        all_step_files = sorted({rel for c in sc for rel in c["files"]})
         diffs: list[dict[str, Any]] = []
-        if contiguous:
-            first_sha = commits[indices[0]]["sha"]
-            last_sha = commits[indices[-1]]["sha"]
-            lhs_ref = git_rev_parse(repo, f"{first_sha}^")
-            merged_files: dict[str, str] = {}
-            for c in sc:
-                for rel, ct in c["files"].items():
-                    merged_files[rel] = ct
-            for rel in sorted(merged_files):
-                claimed_files.add(rel)
-                ct = merged_files[rel]
-                # Refine A/D across contiguous range if file exists in both or neither
+        for rel in all_step_files:
+            claimed_files.add(rel)
+            touching = [c for c in sc if rel in c["files"]]
+            first_idx = commit_index[touching[0]["sha"]]
+            last_idx = commit_index[touching[-1]["sha"]]
+            intervening_other = any(
+                rel in commits[k]["files"] and commits[k]["sha"] not in sc_shas
+                for k in range(first_idx + 1, last_idx)
+            )
+            if not intervening_other:
+                first_sha = touching[0]["sha"]
+                last_sha = touching[-1]["sha"]
+                lhs_ref = git_rev_parse(repo, f"{first_sha}^")
                 lhs_exists = lhs_ref is not None and read_file_bytes(repo, lhs_ref, rel) is not None
                 rhs_exists = read_file_bytes(repo, last_sha, rel) is not None
                 if not lhs_exists and rhs_exists:
@@ -938,12 +942,12 @@ def build_review_data(
                 else:
                     ct = "M"
                 diffs.append(diff_single_file(repo, difft_cmd, lhs_ref, last_sha, rel, ct, gh_base, commit_sha=last_sha))
-        else:
-            for c in sc:
-                lhs_ref = git_rev_parse(repo, f"{c['sha']}^")
-                for rel in sorted(c["files"]):
-                    claimed_files.add(rel)
-                    diffs.append(diff_single_file(repo, difft_cmd, lhs_ref, c["sha"], rel, c["files"][rel], gh_base, commit_sha=c["sha"]))
+            else:
+                for c in touching:
+                    lhs_ref = git_rev_parse(repo, f"{c['sha']}^")
+                    entry = diff_single_file(repo, difft_cmd, lhs_ref, c["sha"], rel, c["files"][rel], gh_base, commit_sha=c["sha"])
+                    entry["dupCommit"] = True
+                    diffs.append(entry)
         step_diffs[s.id] = diffs
         step_meta[s.id] = {
             "binding": "commit",
@@ -1525,8 +1529,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function renderDiffCard(d, notePrefix, parentOpenId) {
-      const noteKey = `${notePrefix}:${d.relpath}`;
-      const detailId = `diff:${notePrefix}:${d.relpath}`;
+      const suffix = d.dupCommit && d.commit ? `@${d.commit}` : "";
+      const noteKey = `${notePrefix}:${d.relpath}${suffix}`;
+      const detailId = `diff:${notePrefix}:${d.relpath}${suffix}`;
       const openIds = parentOpenId ? `${parentOpenId},${detailId}` : detailId;
       const hasNote = Boolean(state.notes[noteKey] && state.notes[noteKey].trim());
       const lang = detectLang(d.relpath, d.language);
@@ -1544,7 +1549,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (d.kind === "binary") {
         bodyHtml = `<div class="p-3 text-xs text-[var(--muted-foreground)]">Binary asset: ${d.lhsBytes} B → ${d.rhsBytes} B (${d.rhsBytes - d.lhsBytes >= 0 ? "+" : ""}${d.rhsBytes - d.lhsBytes} B)</div>`;
       } else if (d.kind === "ast_unchanged") {
-        const rawId = `raw:${notePrefix}:${d.relpath}`;
+        const rawId = `raw:${notePrefix}:${d.relpath}${suffix}`;
         bodyHtml = `<div class="p-3 text-xs text-[var(--muted-foreground)] space-y-2">
           <div>Formatting/whitespace only — syntax tree unchanged.</div>
           ${d.rawUnified && d.rawUnified.length ? `<details data-detail-id="${esc(rawId)}" class="border border-[var(--border)] rounded" ${isOpen(rawId, false) ? "open" : ""}><summary class="px-2 py-1 text-xs font-medium bg-[var(--sidebar)]"><span class="chev mr-1">▸</span>Show raw whitespace diff (+${d.added} -${d.removed})</summary>${renderDiffRows(d.rawUnified, lang)}</details>` : ""}
@@ -2175,6 +2180,11 @@ def run_self_test() -> int:
         run_cmd(["git", "add", "-A"], cwd=repo, check=True)
         run_cmd(["git", "commit", "-m", "untagged drift commit"], cwd=repo, check=True)
 
+        # Second non-contiguous [step-1] commit touching rs_file (should merge to 1 entry)
+        rs_file.write_text("pub fn step(x: u32) -> u32 {\n    let y = x + 4;\n    let z = y * 3;\n    z\n}\n", encoding="utf-8")
+        run_cmd(["git", "add", "-A"], cwd=repo, check=True)
+        run_cmd(["git", "commit", "-m", "[step-1]: tweak step constant"], cwd=repo, check=True)
+
         # Write plan referencing step-1 + untouched step-2
         plan_md = repo / "plan.md"
         plan_md.write_text(
@@ -2238,11 +2248,13 @@ def run_self_test() -> int:
         assert kind == "difft" and lang == "Rust" and add_n == 1 and del_n == 1
         assert rows[1]["rhs"]["segs"][0] == {"t": "xy", "c": True, "hl": "keyword"}
 
-        # 3. Test review mode (commit binding, AST unchanged, binary, drift, untouched)
+        # 3. Test review mode (commit binding, non-contiguous merge, AST unchanged, binary, drift, untouched)
         rev_payload = build_payload(plan_md, "review", repo, base_rev=base_sha, head_rev="HEAD", verify_status="pass")
         rev = rev_payload["review"]
         assert rev["bindingMode"] == "commit-tagged", rev["bindingMode"]
         assert rev["stepMeta"]["step-1"]["binding"] == "commit"
+        rs_entries = [d for d in rev["stepDiffs"]["step-1"] if d["relpath"] == "sres_emulator/src/main_bus/mod.rs"]
+        assert len(rs_entries) == 1, rs_entries
         assert rev["stepMeta"]["step-2"]["untouched"] == ["sres_emulator/src/apu/mod.rs"]
         drift_paths = {d["relpath"] for d in rev["drift"]}
         assert drift_paths == {"extra.txt", "asset.bin"}, drift_paths
