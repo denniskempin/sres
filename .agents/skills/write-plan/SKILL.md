@@ -71,9 +71,9 @@ Route all raw exploration dumps (grep logs, existing-code narration, call traces
 
 Schema rules:
 - Omit `### Decisions` when there are 0 real forks — never invent filler choices. Compact 4-column pipe tables (`# | Decision | Planned Default | Rejected Alternative & Flip Impact`) remain supported for trivial single-fork plans.
-- Step tags: `[Core]`, `[Risk]`, `[Test]`, `[Mechanical]` (combinable, e.g., `[Core]` `[Risk]`). Default `Focus` filter in HTML expands `[Core]`/`[Risk]` and collapses `[Mechanical]`.
+- Step tags: `[Core]`, `[Risk]`, `[Test]`, `[Mechanical]` (combinable, e.g., `[Core]` `[Risk]`). Default `Focus` filter expands `[Core]`/`[Risk]` and hides `[Mechanical]` steps (with a "Show All" notice).
 - Group steps by **capability/purpose**, never alphabetically by file.
-- Every `Targets:` entry should be either a `file:///abs/path#Lstart-Lend` link (preferred for `--mode plan` source peeks) or a repo-relative backtick path; suffix new files with `*(new)*`.
+- Every `Targets:` entry should be either a `file:///abs/path#Lstart-Lend` link (preferred for `--mode plan` source peeks) or a repo-relative backtick path; suffix new files with `*(new)*`. For Tier M/L plans, existing-file `Targets:` entries should include `#Lstart-Lend` ranges targeting the relevant struct, function, or block (not line 1) so `--mode plan` source peeks show the real edit site.
 
 ## 4. Dual-Mode HTML Explorer Workflow
 
@@ -103,7 +103,7 @@ Schema rules:
      --verify-cmd "./check-all.sh" \
      --out <artifactDir>/implementation_review.html
    ```
-4. Review mode upgrades each step card with `+A/-D` stats, click-to-expand `difftastic` AST diffs (`PATH` → `nix develop --command difft` → unified `git diff` fallback), a `Planned but Untouched` indicator, and an automatic `Unplanned / Scope Drift` card for modified files outside every step's `Targets:`.
+4. Review mode upgrades each step card with `+A/-D` stats, click-to-expand `difftastic` AST diffs (`PATH` → `nix develop` resolved store binary cached once per run → unified `git diff` fallback), a `Planned but Untouched` indicator, an `Outside Targets` badge on commit-bound files not listed in a step's `Targets:`, and an automatic `Scope Drift` section covering both modified files unclaimed by any step and untagged/worktree deltas on commit-claimed files.
 5. Linear issue linking: the renderer auto-detects `SRES-N` (normalizing `SRE-N`) from L0 metadata, title, branch name, or commit subjects to add a header link (override with `--issue SRES-N`).
 
 ### Boundary with `code-review`

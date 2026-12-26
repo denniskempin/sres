@@ -96,6 +96,7 @@ Capture mid-frame MMIO with `Debugger` `EventFilter` log points, not a device-sp
 
 - `docs/index.md` — indexed hardware reference docs (fullsnes.txt extracts and nesdev.org articles). Covers PPU, APU, DMA, memory maps, CPU opcodes, timing, and controllers. Use keyword search within the index to find the relevant file.
 - `.agents/skills/code-review/SKILL.md` — independent code-owner review via a readonly subagent. Checks: `.agents/skills/code-review/references/review-guide.md`.
+- `.agents/skills/write-plan/SKILL.md` — 2-layer (L0 + L1) implementation plans and post-implementation semantic reviews via the dual-mode HTML Explorer.
 - `.agents/skills/linear/SKILL.md` — Linear team, `SRES-#` identifiers, comments, and MCP tools.
 - `.agents/skills/write-agents-docs/SKILL.md` — follow it when editing any `AGENTS.md` or `//!` file header.
 - `.agents/skills/agent-retro/SKILL.md` — only when the user asks to retro a conversation. Suggest only; apply `AGENTS.md` edits with `write-agents-docs`. Skip for implementation plans, issues, and ordinary coding.
