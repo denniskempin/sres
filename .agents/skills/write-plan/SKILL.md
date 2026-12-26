@@ -22,7 +22,7 @@ Route all raw exploration dumps (grep logs, existing-code narration, call traces
 |---|---|---|
 | **Goal / product** | Desired outcome is unclear and guessing wrong invalidates >50% of research | Ask upfront (`ask_question`, max 1–2 questions) before planning. |
 | **Coupled structural forks** | 2+ choices interact and flipping one rewrites >50% of steps | Draft **L0 + L1 overview only**; gate before expanding detail or coding. |
-| **Bounded technical choice** | API shape, data structure, edge-case policy, or test harness (<30% delta) | Commit to **one** `[Recommended]` default in L0 with a 1-line `If Alt chosen:` flip cost. Never write parallel branches in L1. |
+| **Bounded technical choice** | API shape, data structure, edge-case policy, or test harness (<30% delta) | Commit to **one** `Option A (Recommended)` in L1, and present 1–2 concrete alternatives (`Option B`, optional `Option C`) with Pros, Cons, and Flip impact in L0 `### Decisions`. Never write parallel branches in L1. |
 
 ## 3. Canonical L0 + L1 Markdown Schema
 
@@ -44,9 +44,20 @@ Route all raw exploration dumps (grep logs, existing-code narration, call traces
 
 ### Decisions
 
-| # | Decision | Planned Default | Rejected Alternative & Flip Impact |
-|---|---|---|---|
-| **D1** | <Choice> | **<Default>** | *<Alt>.* Flip impact: <1-line delta>. |
+#### D1: <Short Decision Title> `[Hard to Reverse]`
+- **Context**: <1 sentence: constraint or problem forcing this choice>
+- **Affects**: Step 1, Step 3
+- **Option A (`Recommended`)**: **<Approach title>** — <1-sentence summary>
+  - **Pros**: <concise upside>; <second upside>
+  - **Cons**: <concise trade-off>
+- **Option B**: **<Alternative 1 title>** — <1-sentence summary>
+  - **Pros**: <concise upside>
+  - **Cons**: <concise trade-off>
+  - **Flip impact**: <concrete delta to steps/files if chosen instead>
+- **Option C**: **<Alternative 2 title>** — <optional 3rd option>
+  - **Pros**: <concise upside>
+  - **Cons**: <concise trade-off>
+  - **Flip impact**: <concrete delta to steps/files if chosen instead>
 
 ## L1 · Semantic Steps
 
@@ -59,7 +70,7 @@ Route all raw exploration dumps (grep logs, existing-code narration, call traces
 ````
 
 Schema rules:
-- Omit `### Decisions` when there are 0 real forks — never invent filler rows.
+- Omit `### Decisions` when there are 0 real forks — never invent filler choices. Compact 4-column pipe tables (`# | Decision | Planned Default | Rejected Alternative & Flip Impact`) remain supported for trivial single-fork plans.
 - Step tags: `[Core]`, `[Risk]`, `[Test]`, `[Mechanical]` (combinable, e.g., `[Core]` `[Risk]`). Default `Focus` filter in HTML expands `[Core]`/`[Risk]` and collapses `[Mechanical]`.
 - Group steps by **capability/purpose**, never alphabetically by file.
 - Every `Targets:` entry should be either a `file:///abs/path#Lstart-Lend` link (preferred for `--mode plan` source peeks) or a repo-relative backtick path; suffix new files with `*(new)*`.
