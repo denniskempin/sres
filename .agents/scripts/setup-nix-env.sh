@@ -13,20 +13,30 @@ fi
 DAEMON_SOCKET="/nix/var/nix/daemon-socket/socket"
 SINGLE_USER=0
 if [ ! -S "$DAEMON_SOCKET" ]; then
-  SINGLE_USER=1
-  if [ ! -d /nix/store ] || [ ! -d /nix/var ]; then
+  if [ -d /nix/var/nix/profiles/default ] && [ "$(stat -c '%u' /nix)" != "$(id -u)" ]; then
+    echo "Detected multi-user /nix install without running daemon socket ($DAEMON_SOCKET); skipping chown." >&2
+  elif [ ! -d /nix ]; then
+    SINGLE_USER=1
     sudo mkdir -p /nix/store /nix/var
-  fi
-  EXPECTED_OWNER="$(id -u):$(id -g)"
-  CURRENT_OWNER="$(stat -c '%u:%g' /nix)"
-  STORE_OWNER="$(stat -c '%u:%g' /nix/store)"
-  if [ "$CURRENT_OWNER" != "$EXPECTED_OWNER" ] || [ "$STORE_OWNER" != "$EXPECTED_OWNER" ]; then
-    sudo chown -R "$EXPECTED_OWNER" /nix
+    sudo chown -R "$(id -u):$(id -g)" /nix
+  elif [ ! -d /nix/var/nix/db ] || [ "$(stat -c '%u' /nix)" = "$(id -u)" ]; then
+    SINGLE_USER=1
+    if [ ! -d /nix/store ] || [ ! -d /nix/var ]; then
+      sudo mkdir -p /nix/store /nix/var
+    fi
+    EXPECTED_OWNER="$(id -u):$(id -g)"
+    CURRENT_OWNER="$(stat -c '%u:%g' /nix)"
+    STORE_OWNER="$(stat -c '%u:%g' /nix/store)"
+    if [ "$CURRENT_OWNER" != "$EXPECTED_OWNER" ] || [ "$STORE_OWNER" != "$EXPECTED_OWNER" ]; then
+      sudo chown -R "$EXPECTED_OWNER" /nix
+    fi
+  else
+    echo "Warning: /nix exists and is owned by another user; skipping chown." >&2
   fi
 fi
 
 NIX_CONF_DIR="$HOME/.config/nix"
-NIX_CONF="$NIX_CONF_DIR/nix.conf"
+SRES_NIX_CONF="$NIX_CONF_DIR/sres.conf"
 mkdir -p "$NIX_CONF_DIR"
 {
   echo "experimental-features = nix-command flakes"
@@ -35,11 +45,20 @@ mkdir -p "$NIX_CONF_DIR"
     echo "sandbox = false"
     echo "build-users-group ="
   fi
-} > "$NIX_CONF.tmp"
-if ! cmp -s "$NIX_CONF.tmp" "$NIX_CONF" 2>/dev/null; then
-  mv "$NIX_CONF.tmp" "$NIX_CONF"
+} > "$SRES_NIX_CONF.tmp"
+if ! cmp -s "$SRES_NIX_CONF.tmp" "$SRES_NIX_CONF" 2>/dev/null; then
+  mv "$SRES_NIX_CONF.tmp" "$SRES_NIX_CONF"
 else
-  rm -f "$NIX_CONF.tmp"
+  rm -f "$SRES_NIX_CONF.tmp"
+fi
+
+USER_NIX_CONF="$NIX_CONF_DIR/nix.conf"
+EFFECTIVE_CONF_FILES="$SRES_NIX_CONF"
+if [ -f "$USER_NIX_CONF" ]; then
+  EFFECTIVE_CONF_FILES="$SRES_NIX_CONF:$USER_NIX_CONF"
+fi
+if [ -n "${NIX_USER_CONF_FILES:-}" ]; then
+  EFFECTIVE_CONF_FILES="$EFFECTIVE_CONF_FILES:$NIX_USER_CONF_FILES"
 fi
 
 CACHE_DIR="$HOME/.cache"
@@ -48,20 +67,19 @@ NIX_ENV_SH="$CACHE_DIR/sres-nix-env.sh"
 mkdir -p "$CACHE_DIR"
 
 if [ "$SINGLE_USER" -eq 1 ]; then
-  env -u NIX_REMOTE nix print-dev-env --json "$REPO_ROOT" > "$DEV_ENV_JSON.tmp"
+  env -u NIX_REMOTE NIX_USER_CONF_FILES="$EFFECTIVE_CONF_FILES" nix print-dev-env --json "$REPO_ROOT" > "$DEV_ENV_JSON.tmp"
 else
-  nix print-dev-env --json "$REPO_ROOT" > "$DEV_ENV_JSON.tmp"
+  NIX_USER_CONF_FILES="$EFFECTIVE_CONF_FILES" nix print-dev-env --json "$REPO_ROOT" > "$DEV_ENV_JSON.tmp"
 fi
 mv "$DEV_ENV_JSON.tmp" "$DEV_ENV_JSON"
 
-python3 - "$DEV_ENV_JSON" "$NIX_ENV_SH" <<'PY'
+python3 - "$DEV_ENV_JSON" "$NIX_ENV_SH" "$SRES_NIX_CONF" <<'PY'
 import json
 import os
 import shlex
-import subprocess
 import sys
 
-json_path, out_path = sys.argv[1], sys.argv[2]
+json_path, out_path, sres_conf = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(json_path, "r", encoding="utf-8") as f:
     data = json.load(f)
 
@@ -76,24 +94,6 @@ def var_val(name):
         return val if isinstance(val, str) else ""
     return ""
 
-def collect_native_bins():
-    entry = variables.get("nativeBuildInputs", {})
-    raw = entry.get("value", "") if isinstance(entry, dict) else ""
-    paths = []
-    if isinstance(raw, list):
-        candidates = raw
-    elif isinstance(raw, str):
-        candidates = raw.split()
-    else:
-        candidates = []
-    seen = set()
-    for p in candidates:
-        bin_dir = os.path.join(p, "bin")
-        if os.path.isdir(bin_dir) and bin_dir not in seen:
-            seen.add(bin_dir)
-            paths.append(bin_dir)
-    return paths
-
 def unique_list(items):
     seen = set()
     out = []
@@ -103,9 +103,19 @@ def unique_list(items):
             out.append(item)
     return out
 
+def collect_native_bins():
+    entry = variables.get("nativeBuildInputs", {})
+    raw = entry.get("value", "") if isinstance(entry, dict) else ""
+    candidates = raw if isinstance(raw, list) else (raw.split() if isinstance(raw, str) else [])
+    paths = []
+    for p in candidates:
+        bin_dir = os.path.join(p, "bin")
+        if os.path.isdir(bin_dir):
+            paths.append(bin_dir)
+    return unique_list(paths)
+
 nix_bins = collect_native_bins()
 if not nix_bins:
-    # Fallback: pick /nix/store/.../bin entries from flake PATH.
     flake_path = var_val("PATH")
     nix_bins = unique_list([
         p for p in flake_path.split(":")
@@ -117,85 +127,90 @@ pkg_config_paths = unique_list([
 ])
 egl_dirs = var_val("__EGL_VENDOR_LIBRARY_DIRS")
 libgl_drivers = var_val("LIBGL_DRIVERS_PATH")
-ld_lib_path = var_val("LD_LIBRARY_PATH")
 
-include_ld = False
-if ld_lib_path:
-    test_env = os.environ.copy()
-    existing_ld = test_env.get("LD_LIBRARY_PATH", "")
-    test_env["LD_LIBRARY_PATH"] = f"{ld_lib_path}:{existing_ld}" if existing_ld else ld_lib_path
-    host_cmds = [
-        ["gh", "--version"],
-        ["curl", "--version"],
-        ["python3", "--version"],
-        ["git", "--version"],
-        ["cargo", "--version"],
-    ]
-    all_ok = True
-    for cmd in host_cmds:
-        try:
-            r = subprocess.run(cmd, env=test_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-            if r.returncode != 0:
-                all_ok = False
-                print(f"Skipping global LD_LIBRARY_PATH: {' '.join(cmd)} failed (rc={r.returncode})", file=sys.stderr)
-                break
-        except (OSError, subprocess.SubprocessError) as exc:
-            all_ok = False
-            print(f"Skipping global LD_LIBRARY_PATH: {' '.join(cmd)} error: {exc}", file=sys.stderr)
-            break
-    include_ld = all_ok
-
+# Never export Nix LD_LIBRARY_PATH globally: runtime GUI libs stay scoped to `nix develop -c ...`.
 lines = [
     "# Generated by .agents/scripts/setup-nix-env.sh; do not edit manually.",
-    "python3_sres_path_merge() {",
-    "  local nix_bins_colon=\"$1\"",
-    "  local cur=\"${PATH:-}\"",
+    "sres_colon_merge() {",
     "  local out=\"\" part",
-    "  local -a priority=(\"/opt/antigravity/bin\" \"/opt/cargo/bin\")",
-    "  local -a nix_arr=() rest_arr=() keep_prio=()",
-    "  IFS=':' read -r -a nix_arr <<< \"$nix_bins_colon\"",
-    "  IFS=':' read -r -a cur_arr <<< \"$cur\"",
     "  local seen=\"|\"",
-    "  for part in \"${priority[@]}\"; do",
-    "    if [[ \":$cur:\" == *\":$part:\"* || -d \"$part\" ]]; then",
-    "      if [[ \"$seen\" != *\"|$part|\"* ]]; then keep_prio+=(\"$part\"); seen+=\"$part|\"; fi",
-    "    fi",
+    "  local -a arr=()",
+    "  local IFS=':'",
+    "  for arg in \"$@\"; do",
+    "    [[ -z \"$arg\" ]] && continue",
+    "    read -r -a arr <<< \"$arg\"",
+    "    for part in \"${arr[@]}\"; do",
+    "      if [[ -n \"$part\" && \"$seen\" != *\"|$part|\"* ]]; then",
+    "        out=\"${out:+$out:}$part\"",
+    "        seen+=\"$part|\"",
+    "      fi",
+    "    done",
     "  done",
-    "  for part in \"${nix_arr[@]}\"; do",
-    "    if [[ -n \"$part\" && \"$seen\" != *\"|$part|\"* ]]; then rest_arr+=(\"$part\"); seen+=\"$part|\"; fi",
-    "  done",
-    "  for part in \"${cur_arr[@]}\"; do",
-    "    if [[ -n \"$part\" && \"$seen\" != *\"|$part|\"* ]]; then rest_arr+=(\"$part\"); seen+=\"$part|\"; fi",
+    "  printf '%s' \"$out\"",
+    "}",
+    "sres_path_merge() {",
+    "  local nix_bins_colon=\"$1\"",
+    "  local -a prio=()",
+    "  [[ -n \"${VIRTUAL_ENV:-}\" && -d \"${VIRTUAL_ENV}/bin\" ]] && prio+=(\"${VIRTUAL_ENV}/bin\")",
+    "  for p in \"/opt/antigravity/bin\" \"/opt/cargo/bin\" \"$HOME/.cargo/bin\" \"$HOME/.local/bin\"; do",
+    "    [[ -d \"$p\" ]] && prio+=(\"$p\")",
     "  done",
     "  local IFS=':'",
-    "  export PATH=\"${keep_prio[*]}${rest_arr[*]:+:${rest_arr[*]}}\"",
+    "  local prio_str=\"${prio[*]}\"",
+    "  export PATH=\"$(sres_colon_merge \"$prio_str\" \"$nix_bins_colon\" \"${PATH:-}\")\"",
     "}",
-    f"python3_sres_path_merge {shlex.quote(':'.join(nix_bins))}",
-    "unset -f python3_sres_path_merge",
+    f"sres_path_merge {shlex.quote(':'.join(nix_bins))}",
+    "unset -f sres_path_merge",
 ]
 
 if pkg_config_paths:
     pc_val = ":".join(pkg_config_paths)
     lines.append(
-        f'export PKG_CONFIG_PATH={shlex.quote(pc_val)}"${{PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}}"'
+        f'export PKG_CONFIG_PATH="$(sres_colon_merge {shlex.quote(pc_val)} "${{PKG_CONFIG_PATH:-}}")"'
     )
+
+lines.append(
+    f'export NIX_USER_CONF_FILES="$(sres_colon_merge {shlex.quote(sres_conf)} "$HOME/.config/nix/nix.conf" "${{NIX_USER_CONF_FILES:-}}")"'
+)
+lines.append("unset -f sres_colon_merge")
+
 if egl_dirs:
     lines.append(f"export __EGL_VENDOR_LIBRARY_DIRS={shlex.quote(egl_dirs)}")
 if libgl_drivers:
     lines.append(f"export LIBGL_DRIVERS_PATH={shlex.quote(libgl_drivers)}")
-if include_ld and ld_lib_path:
-    lines.append(
-        f'export LD_LIBRARY_PATH={shlex.quote(ld_lib_path)}"${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}"'
-    )
 
 with open(out_path + ".tmp", "w", encoding="utf-8") as f:
     f.write("\n".join(lines) + "\n")
 os.replace(out_path + ".tmp", out_path)
-print(f"Wrote {out_path} ({len(nix_bins)} nix bin dirs, include_ld={include_ld})")
+print(f"Wrote {out_path} ({len(nix_bins)} nix bin dirs, global_ld=False)")
 PY
 
-BASHRC="$HOME/.bashrc"
-touch "$BASHRC"
-sed -i '/case \$- in/,/esac/d' "$BASHRC" 2>/dev/null || true
-SOURCE_LINE='[ -f "$HOME/.cache/sres-nix-env.sh" ] && source "$HOME/.cache/sres-nix-env.sh"'
-grep -qxF "$SOURCE_LINE" "$BASHRC" || echo "$SOURCE_LINE" >> "$BASHRC"
+# Insert SOURCE_LINE before any interactive early-return guard in ~/.bashrc without deleting lines.
+python3 - "$HOME/.bashrc" <<'PY'
+import os
+import re
+import sys
+
+bashrc = sys.argv[1]
+source_line = '[ -f "$HOME/.cache/sres-nix-env.sh" ] && source "$HOME/.cache/sres-nix-env.sh"'
+if os.path.exists(bashrc):
+    with open(bashrc, "r", encoding="utf-8") as f:
+        lines = f.read().splitlines(keepends=True)
+else:
+    lines = []
+
+cleaned = [ln for ln in lines if ln.strip() != source_line]
+
+# Insert right before `case $- in` guard if present, otherwise at the top.
+insert_idx = 0
+for i, ln in enumerate(cleaned):
+    if re.match(r"^\s*case\s+\$?-\s+in\b", ln):
+        insert_idx = i
+        break
+
+new_lines = cleaned[:insert_idx] + [source_line + "\n"] + cleaned[insert_idx:]
+if new_lines != lines:
+    with open(bashrc + ".tmp", "w", encoding="utf-8") as f:
+        f.writelines(new_lines)
+    os.replace(bashrc + ".tmp", bashrc)
+PY
