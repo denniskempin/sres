@@ -1233,7 +1233,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const data = JSON.parse(document.getElementById("plan-data").textContent);
     const state = {
       attention: "focus",
-      layer: null,
       diffView: window.innerWidth < 768 ? "unified" : "split",
       verdict: "approve",
       selectedOption: {},
@@ -1570,11 +1569,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
       const sm = data.review ? (data.review.stepMeta[step.id] || {}) : {};
       return tags.some(t => t.includes("core") || t.includes("risk")) || Boolean(step.deviation) || (sm.untouched || []).length > 0;
-    }
-
-    function stepMatchesLayer(step) {
-      if (!state.layer) return true;
-      return (step.layers || []).includes(state.layer);
     }
 
     function copyText(text, btn) {
@@ -1949,17 +1943,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const rev = data.review || {};
       const plan = data.plan;
 
-      const layerCounts = {};
-      for (const l of data.layers) layerCounts[l] = 0;
-      for (const s of plan.steps) {
-        for (const l of (s.layers || [])) layerCounts[l] = (layerCounts[l] || 0) + 1;
-      }
-      if (isReview) {
-        for (const d of (rev.drift || [])) {
-          layerCounts[d.layer] = (layerCounts[d.layer] || 0) + 1;
-        }
-      }
-
       const verify = data.verify || {};
       let verifyBadge = "";
       if (isReview && verify.status) {
@@ -1989,16 +1972,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         return `<button data-attention="${id}" class="px-2.5 py-1 rounded text-xs font-medium border whitespace-nowrap ${active ? "layer-active" : "border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--accent)]"}">${esc(label)}</button>`;
       }).join("");
 
-      const activeLayers = data.layers.filter(l => (layerCounts[l] || 0) > 0 || state.layer === l);
-      const layerStrip = (state.layer ? `<button data-layer="" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)] text-xs whitespace-nowrap">All</button>` : "") +
-        activeLayers.map(l => {
-          const c = layerCounts[l] || 0;
-          const active = state.layer === l;
-          return `<button data-layer="${esc(l)}" class="px-2 py-1 rounded border text-xs whitespace-nowrap flex items-center gap-1.5 ${active ? "layer-active" : "border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]"}">
-            <span>${esc(l)}</span><span class="font-mono opacity-80">${c}</span>
-          </button>`;
-        }).join("");
-
       const deltaHtml = plan.deltaBullets && plan.deltaBullets.length
         ? `<section class="p-4 rounded-lg border border-[var(--card-border)] accent-primary bg-[var(--card)] space-y-1.5">
              <div class="text-sm font-semibold text-[var(--primary)]">${esc(plan.deltaTitle || "Changed since previous revision")}</div>
@@ -2008,7 +1981,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       const overviewHtml = renderOverviewSection(plan);
 
-      const driftList = isReview ? (rev.drift || []).filter(d => !state.layer || d.layer === state.layer) : [];
+      const driftList = isReview ? (rev.drift || []) : [];
       const driftHtml = isReview && driftList.length
         ? `<section class="space-y-3">
              ${sectionHeader("accent-bar-warning", "Scope Drift", `<span class="px-1.5 py-0.5 rounded text-xs font-semibold badge-warn">${driftList.length}</span>`, "Modified files not claimed by any planned step")}
@@ -2018,7 +1991,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
            </section>`
         : "";
 
-      const visibleSteps = plan.steps.filter(s => stepMatchesLayer(s) && stepHasAttention(s));
+      const visibleSteps = plan.steps.filter(stepHasAttention);
       const stepsCardsHtml = visibleSteps.map(step => {
         const imp = stepImportance(step);
         const detailId = `step:${step.id}`;
@@ -2072,7 +2045,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }).join("");
 
       const stepsSectionTitle = isReview ? "Changes by Step" : "Execution Steps";
-      const stepsSectionSub = state.layer ? `Filtered: ${state.layer}` : (isReview ? "Click any file for AST diff" : "Click any target for source peek");
+      const stepsSectionSub = isReview ? "Click any file for AST diff" : "Click any target for source peek";
       const stepsSectionHtml = `<section class="space-y-3">
         ${sectionHeader("accent-bar-primary", stepsSectionTitle, `<span class="px-1.5 py-0.5 rounded text-xs badge-mech">${visibleSteps.length}</span>`, stepsSectionSub)}
         <div class="space-y-3">${stepsCardsHtml || `<div class="p-4 rounded border border-[var(--border)] text-xs text-[var(--muted-foreground)]">No steps match the current filter.</div>`}</div>
@@ -2106,7 +2079,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               <button data-expand="0" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">Collapse All</button>
             </div>
           </div>
-          ${activeLayers.length ? `<div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">${layerStrip}</div>` : ""}
         </header>
 
         <main class="px-4 sm:px-6 py-6 space-y-8">
@@ -2142,11 +2114,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
         render({ skipSnapshot: true });
       }));
-      app.querySelectorAll("[data-layer]").forEach(btn => btn.addEventListener("click", () => {
-        const l = btn.getAttribute("data-layer");
-        state.layer = !l || state.layer === l ? null : l;
-        render();
-      }));
       app.querySelectorAll("[data-diffview]").forEach(btn => btn.addEventListener("click", () => {
         state.diffView = btn.getAttribute("data-diffview");
         render();
@@ -2171,7 +2138,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       app.querySelectorAll("[data-jump-step]").forEach(btn => btn.addEventListener("click", () => {
         const sid = btn.getAttribute("data-jump-step");
         snapshotOpenState();
-        state.layer = null;
         if (state.attention !== "focus" && state.attention !== "all") state.attention = "all";
         state.openMap[`step:${sid}`] = true;
         render({ skipSnapshot: true });
@@ -2619,6 +2585,8 @@ def run_self_test() -> int:
         assert loaded["plan"]["title"] == "Sample </script> Plan"
         assert ":root" not in rendered
         assert "<colgroup>" in rendered
+        assert "data-layer" not in rendered
+        assert "data-attention" in rendered
         assert "commit-tagged" not in rendered.split('<script id="plan-data"')[0]
         assert "data.engine" in rendered and "git diff fallback" in rendered
         for forbidden in ("bg-slate-", "text-white", "bg-gray-", "bg-zinc-", "text-black"):
