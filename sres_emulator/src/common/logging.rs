@@ -104,14 +104,7 @@ pub fn init() {
 
 pub fn test_init(verbose: bool) {
     ONCE_INIT.call_once(|| {
-        let filter_config = std::env::var("SRES_LOG").unwrap_or(
-            if verbose {
-                "warn,cpu_step=info,spc700_step=info"
-            } else {
-                "warn,cpu_step=info"
-            }
-            .to_string(),
-        );
+        let filter_config = std::env::var("SRES_LOG").unwrap_or_else(|_| "warn".to_string());
         let filter = env_logger::builder().parse_filters(&filter_config).build();
         log::set_boxed_logger(Box::new(SresLogger::new(filter, !verbose))).unwrap();
     });

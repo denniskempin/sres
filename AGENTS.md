@@ -15,7 +15,7 @@ SRES is a SNES emulator in Rust.
 Run build, lint, test, and check commands inside the Nix dev shell (`nix develop` or `direnv` via `.envrc`). Do not install system packages manually.
 
 - Build: `nix develop --command cargo build`
-- Run (headless): `DISPLAY=:1 nix develop --command cargo run`
+- Run (headless): `nix develop --command xvfb-run --auto-servernum cargo run`
 - Lint: `cargo clippy --workspace --all-targets --locked`
 - Supply chain: `cargo deny check` and `cargo vet --locked`
 - Format: `cargo fmt --all -- --check`
@@ -113,11 +113,10 @@ Each module and test directory under `sres_emulator/` and `sres_egui/src` has it
 ## Environment Gotchas
 
 - **Nightly Rust**: Required. `rust-toolchain.toml` specifies channel.
-- **Nix dev shell**: `flake.nix` (and `.envrc` for `direnv`) provides `rustup`, `cargo-nextest`, `cargo-deny`, `cargo-vet`, `trunk`, `xvfb-run`, and Linux GUI/audio libraries (widget snapshots use `egui_software_backend` and need no GPU). Always use `nix develop` (or `nix develop --command ...`) instead of manually installing system packages.
+- **Nix dev shell**: `flake.nix` (and `.envrc` for `direnv`) provides `rustup`, `cargo-nextest`, `cargo-deny`, `cargo-vet`, `trunk`, `xvfb-run`, and Linux GUI/audio libraries (widget snapshots use `egui_software_backend` and need no GPU). Always use `nix develop --command ...` (non-interactive shells skip `.envrc` and may lack `cc` on default `PATH`) instead of manually installing system packages.
 - **Binary test assets**: `.sfc`, `.xz`, `.png`, `.wav` are committed directly to git (LFS was removed in `309c47b`). Missing files fail the test; Cargo does not reassemble.
-- **bass**: Assembler for committed test ROM sources (`arch snes.cpu` / `arch snes.smp`). Test drivers load `.sfc` only.
+- **bass**: Assembler for committed test ROM sources (`arch snes.cpu` / `arch snes.smp`), not bundled in `flake.nix`. Test drivers load `.sfc` only.
 - **cargo-deny / cargo-vet**: `deny.toml` checks advisories, licenses, bans, and sources (`cargo deny check`); `supply-chain/` tracks `safe-to-run` crate audits (`cargo vet --locked`).
-- **Nix dev shell**: On Nix hosts where `cc` is not on default `PATH` (non-interactive shells skip `.envrc`), run Cargo and `./check-all.sh` inside a single `nix develop -c ...` invocation.
 - **Git commits**: Agent shells lack an SSH/GPG signing agent; default to `git commit --no-gpg-sign`.
 - **cargo-nextest**: Preferred runner. `-E` uses nextest expression syntax (`|` is OR, `+` is AND). Use `--show-progress=none --no-input-handler --failure-output=immediate-final` for full failure output in non-TTY/agent shells (built into `check-all.sh`).
 - **trunk**: WASM bundler for `trunk serve` and Pages deploys (provided by `nix develop`). `./check-all.sh wasm` runs `cargo check --target wasm32-unknown-unknown`.
