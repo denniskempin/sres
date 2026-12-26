@@ -93,6 +93,7 @@ Schema rules:
      --out <artifactDir>/implementation_review.html
    ```
 4. Review mode upgrades each step card with `+A/-D` stats, click-to-expand `difftastic` AST diffs (`PATH` → `nix develop --command difft` → unified `git diff` fallback), a `Planned but Untouched` indicator, and an automatic `Unplanned / Scope Drift` card for modified files outside every step's `Targets:`.
+5. Linear issue linking: the renderer auto-detects `SRES-N` (normalizing `SRE-N`) from L0 metadata, title, branch name, or commit subjects to add a header link (override with `--issue SRES-N`).
 
 ### Boundary with `code-review`
 `write-plan` `--mode review` is the **human semantic walkthrough** aligned to the approved plan. `.agents/skills/code-review/SKILL.md` remains the **independent readonly owner-review subagent gate** before PR merge.
