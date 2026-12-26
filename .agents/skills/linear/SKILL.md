@@ -53,13 +53,13 @@ Use the configured `linear_linear` MCP server tools (authenticate in Plugins Man
 
 When an implementation plan is drafted or approved for `SRES-N`:
 - Attach or update a Linear sub-document on the issue via `CreateDocument` (or `UpdateDocument` if one already exists under `ListDocuments`) with `parent: {"type": "Issue", "id": "SRES-N"}` and title `Implementation Plan (SRES-N)`.
-- Keep the plan concise: goal, affected modules, key design choices, and verification strategy.
+- Follow `.agents/skills/write-plan/SKILL.md` L0+L1 format: sync Markdown only (not HTML), and convert any `<details>` blocks to Linear `+++` collapsible syntax.
 - Include the **Session Footer** (below) at the bottom of the document.
 
 ### 3. Syncing Progress & Completed Work to Linear
 
 After implementing and verifying changes:
-- Post a **new top-level** comment via `PostComment` summarizing what changed (commits/files), verification results (`./check-all.sh` / tests in a collapsible `+++ Verification` block), and any remaining follow-ups or caveats.
+- Post a **new top-level** comment via `PostComment` summarizing what changed aligned with L1 steps (commits/files and any plan deviations), verification results (`./check-all.sh` / tests in a collapsible `+++ Verification` block), and any remaining follow-ups or caveats.
 - If visual diffs or screenshots were produced (e.g., PPU `.png` output), upload them with `PrepareFileUpload` + `CreateAttachmentFromUpload` when helpful.
 - Append a one-click handoff link via `UpdateIssue.links` when useful:
   - Title: `Continue SRES-N in Antigravity`
