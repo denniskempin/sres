@@ -1,0 +1,3 @@
+{
+  "install": "bash .agents/scripts/setup-nix-env.sh"
+}

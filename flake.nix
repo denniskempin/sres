@@ -37,6 +37,7 @@
               cargo-deny
               cargo-nextest
               cargo-vet
+              difftastic
               pkg-config
               rustup
               trunk
