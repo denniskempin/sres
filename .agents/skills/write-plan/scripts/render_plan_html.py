@@ -18,16 +18,6 @@ from pathlib import Path
 from typing import Any
 
 TAILWIND_CDN = "https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"
-SRES_LAYERS = [
-    "sres_egui",
-    "System",
-    "main_bus",
-    "apu",
-    "components",
-    "common",
-    "tests",
-    "infra",
-]
 MAX_DIFF_BYTES = 512 * 1024
 CONTEXT_LINES = 3
 DEFAULT_PEEK_LINES = 40
@@ -84,27 +74,6 @@ def is_binary_bytes(data: bytes) -> bool:
     return b"\x00" in data[:8192]
 
 
-def classify_layer(relpath: str) -> str:
-    p = relpath.replace("\\", "/").removeprefix("./")
-    if p.startswith("sres_egui/tests/"):
-        return "tests"
-    if p.startswith("sres_egui/"):
-        return "sres_egui"
-    if p.startswith(("sres_emulator/tests/", "sres_emulator/benches/", "sres_emulator/fuzz/")):
-        return "tests"
-    if p in ("sres_emulator/src/lib.rs", "sres_emulator/src/debugger.rs"):
-        return "System"
-    if p.startswith("sres_emulator/src/main_bus/"):
-        return "main_bus"
-    if p.startswith("sres_emulator/src/apu/"):
-        return "apu"
-    if p.startswith("sres_emulator/src/components/"):
-        return "components"
-    if p.startswith("sres_emulator/src/common/"):
-        return "common"
-    return "infra"
-
-
 def normalize_relpath(raw: str, repo: Path) -> str:
     s = raw.strip()
     if s.startswith("file://"):
@@ -126,7 +95,7 @@ def normalize_relpath(raw: str, repo: Path) -> str:
 
 
 def strip_md_inline(text: str) -> str:
-    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\((?:[^()\s]+|\([^()\s]*\))+\)", r"\1", text)
     text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
     text = re.sub(r"\*([^*]+)\*", r"\1", text)
     text = re.sub(r"`([^`]+)`", r"\1", text)
@@ -140,7 +109,6 @@ class TargetRef:
     start_line: int | None = None
     end_line: int | None = None
     is_new: bool = False
-    layer: str = "infra"
 
 
 @dataclass
@@ -158,8 +126,6 @@ class DecisionOption:
 class Decision:
     id: str
     title: str
-    default: str
-    alternative: str
     tags: list[str] = field(default_factory=list)
     context: str = ""
     affects: list[str] = field(default_factory=list)
@@ -172,12 +138,11 @@ class Step:
     id: str
     title: str
     tags: list[str] = field(default_factory=list)
-    bullets: list[str] = field(default_factory=list)
+    bullets: list[dict[str, Any]] = field(default_factory=list)
     risk: str = ""
     deviation: str = ""
     commit_hint: str = ""
     targets: list[TargetRef] = field(default_factory=list)
-    layers: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -194,7 +159,7 @@ def parse_targets(raw: str, repo: Path) -> list[TargetRef]:
     targets: list[TargetRef] = []
     seen: set[tuple[str, int | None, int | None]] = set()
     pattern = re.compile(
-        r"(?:\[(?P<label>[^\]]+)\]\((?P<url>file://[^)]+|[^)\s]+)\)|`(?P<bt>[^`]+)`)"
+        r"(?:\[(?P<label>[^\]]+)\]\((?P<url>file://(?:[^()]+|\([^()]*\))+|(?:[^()\s]+|\([^()\s]*\))+)\)|`(?P<bt>[^`]+)`)"
         r"(?P<tail>(?:\s*\*\(new\)\*|\s*\(new\))?)"
     )
     for m in pattern.finditer(raw):
@@ -215,7 +180,9 @@ def parse_targets(raw: str, repo: Path) -> list[TargetRef]:
             relpath = normalize_relpath(path_part, repo)
         else:
             bt = m.group("bt").strip()
-            if not bt or " " in bt:
+            if not bt:
+                continue
+            if " " in bt and "/" not in bt and "." not in bt:
                 continue
             label = bt
             if "#" in bt:
@@ -245,29 +212,83 @@ def parse_targets(raw: str, repo: Path) -> list[TargetRef]:
                 start_line=start_line,
                 end_line=end_line,
                 is_new=is_new,
-                layer=classify_layer(relpath),
             )
         )
     return targets
 
 
 def _split_list_items(raw: str) -> list[str]:
-    parts = [strip_md_inline(p.strip()) for p in re.split(r";\s*", raw) if p.strip()]
-    return [p for p in parts if p]
+    """Split on semicolons only outside backticks and parentheses, preserving inline Markdown."""
+    parts: list[str] = []
+    buf: list[str] = []
+    in_bt = False
+    paren_depth = 0
+    for ch in raw:
+        if ch == "`":
+            in_bt = not in_bt
+            buf.append(ch)
+        elif not in_bt and ch == "(":
+            paren_depth += 1
+            buf.append(ch)
+        elif not in_bt and ch == ")" and paren_depth > 0:
+            paren_depth -= 1
+            buf.append(ch)
+        elif not in_bt and paren_depth == 0 and ch == ";":
+            item = "".join(buf).strip()
+            if item:
+                parts.append(item)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _split_pipe_row(row: str) -> list[str]:
+    """Split a Markdown table row on unescaped '|' outside backticks."""
+    s = row.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith("\\|"):
+        s = s[:-1]
+    cells: list[str] = []
+    buf: list[str] = []
+    in_bt = False
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "\\" and i + 1 < n and s[i + 1] == "|":
+            buf.append("|")
+            i += 2
+            continue
+        if ch == "`":
+            in_bt = not in_bt
+            buf.append(ch)
+        elif ch == "|" and not in_bt:
+            cells.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    cells.append("".join(buf).strip())
+    return cells
 
 
 def _split_option_head(body: str) -> tuple[str, str]:
     body = body.strip()
     m = re.match(r"^\*\*([^*]+)\*\*\s*(?:[—–-]|:)\s*(.+)$", body)
     if m:
-        return strip_md_inline(m.group(1)), strip_md_inline(m.group(2))
+        return m.group(1).strip(), m.group(2).strip()
     m = re.match(r"^\*\*([^*]+)\*\*\s*$", body)
     if m:
-        return strip_md_inline(m.group(1)), ""
+        return m.group(1).strip(), ""
     m = re.match(r"^([^—–]+?)\s+[—–]\s+(.+)$", body)
     if m:
-        return strip_md_inline(m.group(1)), strip_md_inline(m.group(2))
-    return strip_md_inline(body), ""
+        return m.group(1).strip(), m.group(2).strip()
+    return body, ""
 
 
 def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
@@ -291,24 +312,14 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
         nonlocal current_decision
         finish_option()
         if current_decision is not None:
-            rec = next((o for o in current_decision.options if o.recommended), None)
-            alts = [o for o in current_decision.options if o is not rec]
-            if rec:
-                current_decision.default = f"{rec.title} — {rec.summary}" if rec.summary else rec.title
-            if alts:
-                a0 = alts[0]
-                alt_txt = f"{a0.title} — {a0.summary}" if a0.summary else a0.title
-                if a0.flip_impact:
-                    alt_txt += f" Flip impact: {a0.flip_impact}"
-                current_decision.alternative = alt_txt
+            if current_decision.options and not any(o.recommended for o in current_decision.options):
+                current_decision.options[0].recommended = True
             plan.decisions.append(current_decision)
             current_decision = None
 
     def finish_step() -> None:
         nonlocal current_step
         if current_step is not None:
-            layer_set = {t.layer for t in current_step.targets}
-            current_step.layers = [l for l in SRES_LAYERS if l in layer_set]
             plan.steps.append(current_step)
             current_step = None
 
@@ -320,20 +331,23 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
             plan.title = strip_md_inline(stripped[2:].strip())
             continue
 
-        if stripped.startswith(">"):
-            q = stripped[1:].strip()
-            if q.startswith("[!NOTE]"):
-                in_delta_quote = True
-                continue
-            if "changed since" in q.lower():
-                in_delta_quote = True
-                plan.delta_title = strip_md_inline(q)
-                continue
-            if in_delta_quote and q.startswith("- "):
-                plan.delta_bullets.append(strip_md_inline(q[2:].strip()))
-                continue
-            if in_delta_quote and not q:
-                continue
+        if section == "":
+            if stripped.startswith(">"):
+                q = stripped[1:].strip()
+                if q.startswith("[!NOTE]"):
+                    in_delta_quote = True
+                    continue
+                if "changed since" in q.lower():
+                    in_delta_quote = True
+                    plan.delta_title = strip_md_inline(q)
+                    continue
+                if in_delta_quote and q.startswith("- "):
+                    plan.delta_bullets.append(q[2:].strip())
+                    continue
+                if in_delta_quote and not q:
+                    continue
+            elif in_delta_quote:
+                in_delta_quote = False
         elif in_delta_quote:
             in_delta_quote = False
 
@@ -401,8 +415,6 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
                 current_decision = Decision(
                     id=did,
                     title=strip_md_inline(drest),
-                    default="",
-                    alternative="",
                     tags=dtags,
                 )
                 continue
@@ -438,10 +450,10 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
                         elif skey in ("cons", "con", "trade-off", "trade-offs", "tradeoff", "tradeoffs", "downside", "downsides"):
                             current_option.cons.extend(_split_list_items(sval))
                         elif skey in ("flip impact", "flip", "if chosen", "if selected"):
-                            current_option.flip_impact = strip_md_inline(sval)
+                            current_option.flip_impact = sval
                         continue
                     if stripped.startswith(("- ", "* ")):
-                        item_txt = strip_md_inline(stripped[2:].strip())
+                        item_txt = stripped[2:].strip()
                         if current_option.cons:
                             current_option.cons.append(item_txt)
                         else:
@@ -454,7 +466,7 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
                         fkey = fm.group(1).strip().lower()
                         fval = fm.group(2).strip()
                         if fkey in ("context", "why", "question"):
-                            current_decision.context = strip_md_inline(fval)
+                            current_decision.context = fval
                         elif fkey in ("affects", "steps", "impact"):
                             nums = re.findall(r"(?:step[\s#-]*|#step-)(\d+)", fval, re.IGNORECASE)
                             seen_a: set[str] = set()
@@ -482,10 +494,10 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
                 fkey = fm.group(1).strip().lower()
                 fval = fm.group(2).strip()
                 if fkey == "risk":
-                    current_step.risk = strip_md_inline(fval)
+                    current_step.risk = fval
                     continue
                 if fkey == "deviation":
-                    current_step.deviation = strip_md_inline(fval)
+                    current_step.deviation = fval
                     continue
                 if fkey in ("commit", "commits"):
                     current_step.commit_hint = strip_md_inline(fval)
@@ -493,10 +505,10 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
                 if fkey in ("targets", "target", "files"):
                     current_step.targets.extend(parse_targets(fval, repo))
                     continue
-            if stripped.startswith(("- ", "* ")):
-                current_step.bullets.append(stripped[2:].strip())
-            elif line.startswith(("  - ", "  * ")) and current_step.bullets:
-                current_step.bullets[-1] += " " + stripped[2:].strip()
+            if line.startswith(("  - ", "  * ", "\t- ", "\t* ")) and current_step.bullets:
+                current_step.bullets[-1]["sub"].append(stripped[2:].strip())
+            elif stripped.startswith(("- ", "* ")):
+                current_step.bullets.append({"text": stripped[2:].strip(), "sub": []})
 
     finish_decision()
     finish_step()
@@ -505,7 +517,7 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
     if not plan.decisions and len(decision_rows) >= 2:
         data_rows = []
         for row in decision_rows:
-            cells = [c.strip() for c in row.strip("|").split("|")]
+            cells = _split_pipe_row(row)
             if all(re.match(r"^:?-{2,}:?$", c) for c in cells if c):
                 continue
             data_rows.append(cells)
@@ -518,8 +530,6 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
             dtitle = strip_md_inline(cells[1])
             ddefault_raw = cells[2]
             dalt_raw = cells[3] if len(cells) >= 4 else ""
-            ddefault = strip_md_inline(ddefault_raw)
-            dalt = strip_md_inline(dalt_raw)
             opts: list[DecisionOption] = []
             def_t, def_s = _split_option_head(ddefault_raw)
             opts.append(DecisionOption(id="A", title=def_t, summary=def_s, recommended=True))
@@ -528,11 +538,11 @@ def parse_plan_markdown(md_text: str, repo: Path) -> ParsedPlan:
                 alt_body = dalt_raw
                 fm = re.search(r"(?:Flip\s+impact|Flip)\s*:\s*(.+)$", dalt_raw, re.IGNORECASE)
                 if fm:
-                    flip_txt = strip_md_inline(fm.group(1))
+                    flip_txt = fm.group(1).strip()
                     alt_body = dalt_raw[: fm.start()].strip().rstrip(".")
                 alt_t, alt_s = _split_option_head(alt_body)
                 opts.append(DecisionOption(id="B", title=alt_t, summary=alt_s, recommended=False, flip_impact=flip_txt))
-            plan.decisions.append(Decision(id=did, title=dtitle, default=ddefault, alternative=dalt, options=opts))
+            plan.decisions.append(Decision(id=did, title=dtitle, options=opts))
 
     return plan
 
@@ -567,7 +577,12 @@ def build_peeks(plan: ParsedPlan, repo: Path, plan_ref: str | None, gh_base: str
     for step in plan.steps:
         step_peeks: list[dict[str, Any]] = []
         for t in step.targets:
-            copy_loc = f"{t.relpath}:{t.start_line}" if t.start_line else t.relpath
+            if t.start_line is not None and t.end_line is not None and t.end_line != t.start_line:
+                copy_loc = f"{t.relpath}:{t.start_line}-{t.end_line}"
+            elif t.start_line is not None:
+                copy_loc = f"{t.relpath}:{t.start_line}"
+            else:
+                copy_loc = t.relpath
             gh_url = None if t.is_new else github_blob_url(gh_base, pin_sha, t.relpath, t.start_line, t.end_line)
             raw = None if t.is_new else read_file_bytes(repo, plan_ref, t.relpath)
             if raw is None:
@@ -575,7 +590,6 @@ def build_peeks(plan: ParsedPlan, repo: Path, plan_ref: str | None, gh_base: str
                     {
                         "label": t.label,
                         "relpath": t.relpath,
-                        "layer": t.layer,
                         "status": "new" if t.is_new else "missing",
                         "copyLoc": copy_loc,
                         "ghUrl": gh_url,
@@ -590,7 +604,6 @@ def build_peeks(plan: ParsedPlan, repo: Path, plan_ref: str | None, gh_base: str
                     {
                         "label": t.label,
                         "relpath": t.relpath,
-                        "layer": t.layer,
                         "status": "binary",
                         "copyLoc": copy_loc,
                         "ghUrl": gh_url,
@@ -622,7 +635,6 @@ def build_peeks(plan: ParsedPlan, repo: Path, plan_ref: str | None, gh_base: str
                 {
                     "label": t.label,
                     "relpath": t.relpath,
-                    "layer": t.layer,
                     "status": "ok",
                     "copyLoc": copy_loc,
                     "ghUrl": gh_url,
@@ -645,49 +657,79 @@ def resolve_difft_cmd(repo: Path) -> tuple[list[str] | None, str]:
         return [direct], ver
     nix = shutil.which("nix")
     if nix and (repo / "flake.nix").is_file():
-        cmd = [nix, "develop", str(repo), "--command", "difft"]
-        r = run_cmd([*cmd, "--version"], cwd=repo, timeout=60)
-        if r.returncode == 0 and r.stdout:
-            ver = r.stdout.decode("utf-8", errors="replace").splitlines()[0].strip()
-            return cmd, ver
+        probe = run_cmd(
+            [nix, "develop", str(repo), "--command", "sh", "-c", "command -v difft"],
+            cwd=repo,
+            timeout=60,
+        )
+        if probe.returncode == 0 and probe.stdout.strip():
+            lines = [ln.strip() for ln in probe.stdout.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+            difft_bin = lines[-1] if lines else ""
+            if difft_bin and os.path.isfile(difft_bin) and os.access(difft_bin, os.X_OK):
+                vr = run_cmd([difft_bin, "--version"], timeout=5)
+                ver = vr.stdout.decode("utf-8", errors="replace").splitlines()[0].strip() if vr.returncode == 0 and vr.stdout else "difft"
+                return [difft_bin], ver
     return None, "git diff (fallback)"
 
 
-def merge_token_spans(spans: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+def byte_to_char_map(text: str) -> list[int]:
+    """Map UTF-8 byte offsets (0..len(encoded)) to Python str character indices."""
+    total_bytes = len(text.encode("utf-8"))
+    b2c = [0] * (total_bytes + 1)
+    byte_pos = 0
+    for char_idx, ch in enumerate(text):
+        blen = len(ch.encode("utf-8"))
+        for k in range(blen):
+            b2c[byte_pos + k] = char_idx
+        byte_pos += blen
+    b2c[byte_pos] = len(text)
+    return b2c
+
+
+def merge_token_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     if not spans:
         return []
     ordered = sorted(spans, key=lambda s: (s[0], s[1]))
-    merged: list[tuple[int, int, str]] = [ordered[0]]
-    for start, end, hl in ordered[1:]:
-        ps, pe, phl = merged[-1]
-        if start <= pe and hl == phl:
-            merged[-1] = (ps, max(pe, end), phl)
-        elif start < pe:
-            # Avoid overlapping segments
-            if end > pe:
-                merged.append((pe, end, hl))
+    merged: list[tuple[int, int]] = [ordered[0]]
+    for start, end in ordered[1:]:
+        ps, pe = merged[-1]
+        if start <= pe:
+            merged[-1] = (ps, max(pe, end))
         else:
-            merged.append((start, end, hl))
+            merged.append((start, end))
     return merged
 
 
-def line_segments(text: str, spans: list[tuple[int, int, str]]) -> list[dict[str, Any]]:
-    if not spans:
-        return [{"t": text, "c": False, "hl": ""}] if text else []
-    merged = merge_token_spans(spans)
+def line_segments(text: str, byte_spans: list[tuple[int, int]]) -> list[dict[str, Any]]:
+    if not byte_spans:
+        return [{"t": text, "c": False}] if text else []
+    if text.isascii():
+        char_spans = byte_spans
+    else:
+        b2c = byte_to_char_map(text)
+        max_b = len(b2c) - 1
+        char_spans = []
+        for s, e in byte_spans:
+            cs = b2c[max(0, min(s, max_b))]
+            ce = b2c[max(0, min(e, max_b))]
+            if ce > cs:
+                char_spans.append((cs, ce))
+    if not char_spans:
+        return [{"t": text, "c": False}] if text else []
+    merged = merge_token_spans(char_spans)
     segs: list[dict[str, Any]] = []
     pos = 0
     n = len(text)
-    for start, end, hl in merged:
+    for start, end in merged:
         s = max(pos, min(start, n))
         e = max(s, min(end, n))
         if s > pos:
-            segs.append({"t": text[pos:s], "c": False, "hl": ""})
+            segs.append({"t": text[pos:s], "c": False})
         if e > s:
-            segs.append({"t": text[s:e], "c": True, "hl": hl})
+            segs.append({"t": text[s:e], "c": True})
         pos = e
     if pos < n:
-        segs.append({"t": text[pos:], "c": False, "hl": ""})
+        segs.append({"t": text[pos:], "c": False})
     return segs
 
 
@@ -703,8 +745,8 @@ def parse_difft_json(
     if status == "unchanged":
         return "ast_unchanged", language, [], 0, 0
 
-    lhs_marks: dict[int, list[tuple[int, int, str]]] = {}
-    rhs_marks: dict[int, list[tuple[int, int, str]]] = {}
+    lhs_marks: dict[int, list[tuple[int, int]]] = {}
+    rhs_marks: dict[int, list[tuple[int, int]]] = {}
     for chunk in payload.get("chunks") or []:
         for entry in chunk:
             if not isinstance(entry, dict):
@@ -722,16 +764,20 @@ def parse_difft_json(
                         continue
                     s = ch.get("start")
                     e = ch.get("end")
-                    hl = str(ch.get("highlight") or "normal")
                     if isinstance(s, int) and isinstance(e, int) and e > s:
-                        spans.append((s, e, hl))
+                        spans.append((s, e))
 
-    aligned: list[tuple[int | None, int | None]] = []
+    def clamp_idx(idx: int | None, limit: int) -> int | None:
+        if idx is None or not isinstance(idx, int) or idx < 0 or idx >= limit:
+            return None
+        return idx
+
+    raw_aligned_pairs: list[tuple[int | None, int | None]] = []
     raw_aligned = payload.get("aligned_lines")
     if isinstance(raw_aligned, list) and raw_aligned:
         for pair in raw_aligned:
             if isinstance(pair, list) and len(pair) == 2:
-                aligned.append((pair[0], pair[1]))
+                raw_aligned_pairs.append((pair[0], pair[1]))
     else:
         # Fallback ordering when aligned_lines is absent
         keys: set[tuple[int, int, int | None, int | None]] = set()
@@ -740,7 +786,16 @@ def parse_difft_json(
         for ln in rhs_marks:
             keys.add((ln, ln, None, ln))
         for _, _, l_idx, r_idx in sorted(keys):
-            aligned.append((l_idx, r_idx))
+            raw_aligned_pairs.append((l_idx, r_idx))
+
+    # Filter out-of-bounds EOF sentinel pairs upfront (clamping one-sided OOB to None).
+    aligned: list[tuple[int | None, int | None]] = []
+    for li, ri in raw_aligned_pairs:
+        cli = clamp_idx(li, len(lhs_lines))
+        cri = clamp_idx(ri, len(rhs_lines))
+        if cli is None and cri is None:
+            continue
+        aligned.append((cli, cri))
 
     changed_indices: list[int] = []
     added = 0
@@ -773,27 +828,29 @@ def parse_difft_json(
         if not keep[i]:
             skipped += 1
             continue
-        if skipped > 0:
-            rows.append({"type": "sep", "skipped": skipped})
-            skipped = 0
         lhs_obj = None
         rhs_obj = None
         l_ch = li is not None and li in lhs_marks
         r_ch = ri is not None and ri in rhs_marks
-        if li is not None and 0 <= li < len(lhs_lines):
+        if li is not None:
             txt = lhs_lines[li]
             lhs_obj = {
                 "n": li + 1,
                 "changed": l_ch or ri is None,
                 "segs": line_segments(txt, lhs_marks.get(li, [])),
             }
-        if ri is not None and 0 <= ri < len(rhs_lines):
+        if ri is not None:
             txt = rhs_lines[ri]
             rhs_obj = {
                 "n": ri + 1,
                 "changed": r_ch or li is None,
                 "segs": line_segments(txt, rhs_marks.get(ri, [])),
             }
+        if lhs_obj is None and rhs_obj is None:
+            continue
+        if skipped > 0:
+            rows.append({"type": "sep", "skipped": skipped})
+            skipped = 0
         rows.append({"type": "row", "lhs": lhs_obj, "rhs": rhs_obj})
     if skipped > 0:
         rows.append({"type": "sep", "skipped": skipped})
@@ -808,7 +865,7 @@ def parse_unified_diff(diff_text: str) -> tuple[list[dict[str, Any]], int, int]:
     old_ln = 0
     new_ln = 0
     for line in diff_text.splitlines():
-        if line.startswith(("diff --git", "index ", "--- ", "+++ ")):
+        if line.startswith(("diff --git", "index ", "--- ", "+++ ", "similarity ", "rename ")):
             continue
         hm = re.match(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$", line)
         if hm:
@@ -818,19 +875,19 @@ def parse_unified_diff(diff_text: str) -> tuple[list[dict[str, Any]], int, int]:
             continue
         if line.startswith("+"):
             added += 1
-            rows.append({"type": "row", "lhs": None, "rhs": {"n": new_ln, "changed": True, "segs": [{"t": line[1:], "c": False, "hl": ""}]}})
+            rows.append({"type": "row", "lhs": None, "rhs": {"n": new_ln, "changed": True, "segs": [{"t": line[1:], "c": False}]}})
             new_ln += 1
         elif line.startswith("-"):
             removed += 1
-            rows.append({"type": "row", "lhs": {"n": old_ln, "changed": True, "segs": [{"t": line[1:], "c": False, "hl": ""}]}, "rhs": None})
+            rows.append({"type": "row", "lhs": {"n": old_ln, "changed": True, "segs": [{"t": line[1:], "c": False}]}, "rhs": None})
             old_ln += 1
         elif line.startswith(" "):
             txt = line[1:]
             rows.append(
                 {
                     "type": "row",
-                    "lhs": {"n": old_ln, "changed": False, "segs": [{"t": txt, "c": False, "hl": ""}]},
-                    "rhs": {"n": new_ln, "changed": False, "segs": [{"t": txt, "c": False, "hl": ""}]},
+                    "lhs": {"n": old_ln, "changed": False, "segs": [{"t": txt, "c": False}]},
+                    "rhs": {"n": new_ln, "changed": False, "segs": [{"t": txt, "c": False}]},
                 }
             )
             old_ln += 1
@@ -838,15 +895,22 @@ def parse_unified_diff(diff_text: str) -> tuple[list[dict[str, Any]], int, int]:
     return rows, added, removed
 
 
-def compute_unified_git_diff(repo: Path, lhs_ref: str | None, rhs_ref: str | None, relpath: str) -> str:
+def compute_unified_git_diff(
+    repo: Path,
+    lhs_ref: str | None,
+    rhs_ref: str | None,
+    relpath: str,
+    lhs_relpath: str | None = None,
+) -> str:
+    paths = [lhs_relpath, relpath] if (lhs_relpath and lhs_relpath != relpath) else [relpath]
     if rhs_ref == "WORKTREE":
         if lhs_ref is None:
             return run_cmd(["git", "diff", "--no-index", "-U3", "/dev/null", str(repo / relpath)], cwd=repo).stdout.decode("utf-8", errors="replace")
-        return run_cmd(["git", "diff", "-U3", lhs_ref, "--", relpath], cwd=repo).stdout.decode("utf-8", errors="replace")
+        return run_cmd(["git", "diff", "--find-renames", "-U3", lhs_ref, "--", *paths], cwd=repo).stdout.decode("utf-8", errors="replace")
     if lhs_ref is None and rhs_ref is not None:
         return run_cmd(["git", "show", "-U3", "--pretty=format:", rhs_ref, "--", relpath], cwd=repo).stdout.decode("utf-8", errors="replace")
     assert lhs_ref is not None and rhs_ref is not None
-    return run_cmd(["git", "diff", "-U3", f"{lhs_ref}..{rhs_ref}", "--", relpath], cwd=repo).stdout.decode("utf-8", errors="replace")
+    return run_cmd(["git", "diff", "--find-renames", "-U3", f"{lhs_ref}..{rhs_ref}", "--", *paths], cwd=repo).stdout.decode("utf-8", errors="replace")
 
 
 def diff_single_file(
@@ -858,15 +922,16 @@ def diff_single_file(
     change_type: str,
     gh_base: str | None,
     commit_sha: str | None = None,
+    lhs_relpath: str | None = None,
 ) -> dict[str, Any]:
-    lhs_bytes = b"" if (change_type == "A" or lhs_ref is None) else (read_file_bytes(repo, lhs_ref, relpath) or b"")
+    read_lhs_path = lhs_relpath or relpath
+    lhs_bytes = b"" if (change_type == "A" or lhs_ref is None) else (read_file_bytes(repo, lhs_ref, read_lhs_path) or b"")
     rhs_bytes = b"" if (change_type == "D" or rhs_ref is None) else (read_file_bytes(repo, rhs_ref, relpath) or b"")
-    layer = classify_layer(relpath)
     gh_url = None if change_type == "D" else github_blob_url(gh_base, commit_sha or (None if rhs_ref == "WORKTREE" else rhs_ref), relpath)
 
     base_entry: dict[str, Any] = {
         "relpath": relpath,
-        "layer": layer,
+        "oldPath": read_lhs_path if read_lhs_path != relpath else "",
         "changeType": change_type,
         "commit": commit_sha[:7] if commit_sha else "",
         "ghUrl": gh_url,
@@ -885,7 +950,7 @@ def diff_single_file(
             "rawUnified": [],
         }
 
-    if lhs_bytes == rhs_bytes:
+    if lhs_bytes == rhs_bytes and read_lhs_path == relpath:
         return {
             **base_entry,
             "kind": "ast_unchanged",
@@ -896,7 +961,7 @@ def diff_single_file(
             "rawUnified": [],
         }
 
-    unified_text = compute_unified_git_diff(repo, lhs_ref, rhs_ref, relpath)
+    unified_text = compute_unified_git_diff(repo, lhs_ref, rhs_ref, relpath, lhs_relpath=read_lhs_path)
     u_rows, u_add, u_del = parse_unified_diff(unified_text)
 
     if len(lhs_bytes) > MAX_DIFF_BYTES or len(rhs_bytes) > MAX_DIFF_BYTES or difft_cmd is None:
@@ -964,27 +1029,38 @@ def diff_single_file(
     }
 
 
-def list_changed_files(repo: Path, base: str, head: str) -> dict[str, str]:
-    """Return {relpath: change_type (A/M/D/R)} for base..head."""
-    changed: dict[str, str] = {}
+def _parse_name_status_lines(output: str) -> dict[str, dict[str, str | None]]:
+    files: dict[str, dict[str, str | None]] = {}
+    for line in output.splitlines():
+        parts = line.split("\t")
+        if not parts or not parts[0]:
+            continue
+        status = parts[0][0]
+        if status in ("R", "C") and len(parts) >= 3:
+            old_path = parts[1].strip()
+            rel = parts[2].strip()
+            if rel:
+                files[rel] = {"status": status, "old_path": old_path or None}
+        else:
+            rel = parts[-1].strip()
+            if rel:
+                files[rel] = {"status": status, "old_path": None}
+    return files
+
+
+def list_changed_files(repo: Path, base: str, head: str) -> dict[str, dict[str, str | None]]:
+    """Return {relpath: {"status": A/M/D/R, "old_path": str|None}} for base..head."""
     if head == "WORKTREE":
         r = run_cmd(["git", "diff", "--name-status", "--find-renames", base], cwd=repo)
     else:
         r = run_cmd(["git", "diff", "--name-status", "--find-renames", f"{base}..{head}"], cwd=repo)
-    for line in r.stdout.decode("utf-8", errors="replace").splitlines():
-        parts = line.split("\t")
-        if not parts:
-            continue
-        status = parts[0][0]
-        rel = parts[-1].strip()
-        if rel:
-            changed[rel] = status
+    changed = _parse_name_status_lines(r.stdout.decode("utf-8", errors="replace"))
     if head == "WORKTREE":
         u = run_cmd(["git", "ls-files", "--others", "--exclude-standard"], cwd=repo)
         for rel in u.stdout.decode("utf-8", errors="replace").splitlines():
             rel = rel.strip()
             if rel and rel not in changed:
-                changed[rel] = "A"
+                changed[rel] = {"status": "A", "old_path": None}
     return changed
 
 
@@ -1004,12 +1080,11 @@ def list_commits(repo: Path, base: str, head_rev: str) -> list[dict[str, Any]]:
         sha = parts[0].strip()
         subj = parts[1].strip() if len(parts) > 1 else ""
         body = parts[2].strip() if len(parts) > 2 else ""
-        fr = run_cmd(["git", "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "--find-renames", sha], cwd=repo)
-        files: dict[str, str] = {}
-        for line in fr.stdout.decode("utf-8", errors="replace").splitlines():
-            fp = line.split("\t")
-            if fp and fp[-1].strip():
-                files[fp[-1].strip()] = fp[0][0]
+        fr = run_cmd(
+            ["git", "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "-m", "--first-parent", "--find-renames", sha],
+            cwd=repo,
+        )
+        files = _parse_name_status_lines(fr.stdout.decode("utf-8", errors="replace"))
         commits.append({"sha": sha, "subject": subj, "body": body, "files": files})
     return commits
 
@@ -1021,6 +1096,17 @@ def path_matches_target(relpath: str, target_rel: str) -> bool:
     return relpath == t or relpath.startswith(t + "/")
 
 
+def _matches_any_step_target(relpath: str, step: Step, old_path: str | None = None) -> bool:
+    for t in step.targets:
+        if t.relpath.startswith("<"):
+            continue
+        if path_matches_target(relpath, t.relpath):
+            return True
+        if old_path and path_matches_target(old_path, t.relpath):
+            return True
+    return False
+
+
 def build_review_data(
     plan: ParsedPlan,
     repo: Path,
@@ -1028,16 +1114,22 @@ def build_review_data(
     head_rev: str,
     difft_cmd: list[str] | None,
     gh_base: str | None,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     head_commit = "HEAD" if head_rev == "WORKTREE" else head_rev
     all_changed = list_changed_files(repo, base_rev, head_rev)
     commits = list_commits(repo, base_rev, head_commit)
+    base_sha = git_rev_parse(repo, base_rev)
     head_sha = git_rev_parse(repo, head_commit)
 
-    # Identify step-tagged commits
+    # Identify step-tagged commits (deduplicated per step by SHA)
     step_commits: dict[str, list[dict[str, Any]]] = {s.id: [] for s in plan.steps}
+    step_commit_shas: dict[str, set[str]] = {s.id: set() for s in plan.steps}
     step_by_id = {s.id.lower(): s for s in plan.steps}
-    step_by_num = {s.num: s for s in plan.steps}
+
+    def add_step_commit(sid: str, c: dict[str, Any]) -> None:
+        if c["sha"] not in step_commit_shas[sid]:
+            step_commit_shas[sid].add(c["sha"])
+            step_commits[sid].append(c)
 
     for c in commits:
         text = f"{c['subject']}\n{c['body']}"
@@ -1050,7 +1142,7 @@ def build_review_data(
             if s.commit_hint and c["sha"][:7] in s.commit_hint:
                 matched_ids.add(s.id)
         for sid in matched_ids:
-            step_commits[sid].append(c)
+            add_step_commit(sid, c)
 
     # Fallback: match step commit_hint SHAs even if outside tag syntax
     for s in plan.steps:
@@ -1059,12 +1151,14 @@ def build_review_data(
                 hint_sha = m.group(1)
                 for c in commits:
                     if c["sha"].startswith(hint_sha):
-                        step_commits[s.id].append(c)
+                        add_step_commit(s.id, c)
 
     commit_index = {c["sha"]: idx for idx, c in enumerate(commits)}
     step_diffs: dict[str, list[dict[str, Any]]] = {}
     step_meta: dict[str, dict[str, Any]] = {}
     claimed_files: set[str] = set()
+    earliest_tagged: dict[str, tuple[int, str, str | None]] = {}
+    latest_tagged: dict[str, tuple[int, str]] = {}
     any_tagged = any(bool(v) for v in step_commits.values())
 
     # First pass: commit-tagged steps
@@ -1077,23 +1171,37 @@ def build_review_data(
             continue
         sc_shas = {c["sha"] for c in sc}
         all_step_files = sorted({rel for c in sc for rel in c["files"]})
+        has_real_targets = any(not t.relpath.startswith("<") for t in s.targets)
         diffs: list[dict[str, Any]] = []
         for rel in all_step_files:
             claimed_files.add(rel)
             touching = [c for c in sc if rel in c["files"]]
-            first_idx = commit_index[touching[0]["sha"]]
-            last_idx = commit_index[touching[-1]["sha"]]
+            first_c = touching[0]
+            last_c = touching[-1]
+            first_idx = commit_index[first_c["sha"]]
+            last_idx = commit_index[last_c["sha"]]
+            first_meta = first_c["files"][rel]
+            first_old = first_meta.get("old_path")
+            if rel not in earliest_tagged or first_idx < earliest_tagged[rel][0]:
+                earliest_tagged[rel] = (first_idx, first_c["sha"], first_old)
+            if rel not in latest_tagged or last_idx > latest_tagged[rel][0]:
+                latest_tagged[rel] = (last_idx, last_c["sha"])
+
             intervening_other = any(
                 rel in commits[k]["files"] and commits[k]["sha"] not in sc_shas
                 for k in range(first_idx + 1, last_idx)
             )
+            outside = has_real_targets and not _matches_any_step_target(rel, s, old_path=first_old)
             if not intervening_other:
-                first_sha = touching[0]["sha"]
-                last_sha = touching[-1]["sha"]
+                first_sha = first_c["sha"]
+                last_sha = last_c["sha"]
                 lhs_ref = git_rev_parse(repo, f"{first_sha}^")
-                lhs_exists = lhs_ref is not None and read_file_bytes(repo, lhs_ref, rel) is not None
+                lhs_path = first_old or rel
+                lhs_exists = lhs_ref is not None and read_file_bytes(repo, lhs_ref, lhs_path) is not None
                 rhs_exists = read_file_bytes(repo, last_sha, rel) is not None
-                if not lhs_exists and rhs_exists:
+                if first_old and lhs_exists and rhs_exists:
+                    ct = "R"
+                elif not lhs_exists and rhs_exists:
                     ct = "A"
                 elif lhs_exists and not rhs_exists:
                     ct = "D"
@@ -1101,12 +1209,30 @@ def build_review_data(
                     continue
                 else:
                     ct = "M"
-                diffs.append(diff_single_file(repo, difft_cmd, lhs_ref, last_sha, rel, ct, gh_base, commit_sha=last_sha))
+                entry = diff_single_file(
+                    repo, difft_cmd, lhs_ref, last_sha, rel, ct, gh_base, commit_sha=last_sha, lhs_relpath=first_old
+                )
+                if outside:
+                    entry["outsideTargets"] = True
+                diffs.append(entry)
             else:
                 for c in touching:
                     lhs_ref = git_rev_parse(repo, f"{c['sha']}^")
-                    entry = diff_single_file(repo, difft_cmd, lhs_ref, c["sha"], rel, c["files"][rel], gh_base, commit_sha=c["sha"])
+                    fmeta = c["files"][rel]
+                    entry = diff_single_file(
+                        repo,
+                        difft_cmd,
+                        lhs_ref,
+                        c["sha"],
+                        rel,
+                        fmeta["status"] or "M",
+                        gh_base,
+                        commit_sha=c["sha"],
+                        lhs_relpath=fmeta.get("old_path"),
+                    )
                     entry["dupCommit"] = True
+                    if has_real_targets and not _matches_any_step_target(rel, s, old_path=fmeta.get("old_path")):
+                        entry["outsideTargets"] = True
                     diffs.append(entry)
         step_diffs[s.id] = diffs
         step_meta[s.id] = {
@@ -1122,18 +1248,36 @@ def build_review_data(
         for rel in sorted(all_changed):
             if rel in claimed_files:
                 continue
-            if any(path_matches_target(rel, t.relpath) for t in s.targets):
+            fmeta = all_changed[rel]
+            old_p = fmeta.get("old_path")
+            if any(path_matches_target(rel, t.relpath) or (old_p and path_matches_target(old_p, t.relpath)) for t in s.targets if not t.relpath.startswith("<")):
                 claimed_files.add(rel)
-                ct = all_changed[rel]
+                ct = fmeta["status"] or "M"
                 lhs_ref = None if ct == "A" and head_rev == "WORKTREE" and read_file_bytes(repo, base_rev, rel) is None else base_rev
                 rhs_ref = None if ct == "D" else head_rev
-                diffs.append(diff_single_file(repo, difft_cmd, lhs_ref, rhs_ref, rel, ct, gh_base, commit_sha=head_sha if head_rev != "WORKTREE" else None))
+                diffs.append(
+                    diff_single_file(
+                        repo,
+                        difft_cmd,
+                        lhs_ref,
+                        rhs_ref,
+                        rel,
+                        ct,
+                        gh_base,
+                        commit_sha=head_sha if head_rev != "WORKTREE" else None,
+                        lhs_relpath=old_p,
+                    )
+                )
         step_diffs[s.id] = diffs
         step_meta[s.id] = {"binding": "path", "commits": []}
 
     # Untouched planned targets
     for s in plan.steps:
-        touched_paths = {d["relpath"] for d in step_diffs.get(s.id, [])}
+        touched_paths: set[str] = set()
+        for d in step_diffs.get(s.id, []):
+            touched_paths.add(d["relpath"])
+            if d.get("oldPath"):
+                touched_paths.add(d["oldPath"])
         untouched = [
             t.relpath
             for t in s.targets
@@ -1142,43 +1286,126 @@ def build_review_data(
             and not any(path_matches_target(cp, t.relpath) for cp in all_changed)
         ]
         step_meta[s.id]["untouched"] = untouched
-        # Expand step layers to include actually diffed files too
-        all_layers = {t.layer for t in s.targets} | {d["layer"] for d in step_diffs.get(s.id, [])}
-        s.layers = [l for l in SRES_LAYERS if l in all_layers]
 
     # Scope drift: changed files unclaimed by any step
     drift: list[dict[str, Any]] = []
     for rel in sorted(all_changed):
         if rel in claimed_files:
             continue
-        ct = all_changed[rel]
+        fmeta = all_changed[rel]
+        old_p = fmeta.get("old_path")
+        ct = fmeta["status"] or "M"
         lhs_ref = None if ct == "A" and head_rev == "WORKTREE" and read_file_bytes(repo, base_rev, rel) is None else base_rev
         rhs_ref = None if ct == "D" else head_rev
-        drift.append(diff_single_file(repo, difft_cmd, lhs_ref, rhs_ref, rel, ct, gh_base, commit_sha=head_sha if head_rev != "WORKTREE" else None))
+        drift.append(
+            diff_single_file(
+                repo,
+                difft_cmd,
+                lhs_ref,
+                rhs_ref,
+                rel,
+                ct,
+                gh_base,
+                commit_sha=head_sha if head_rev != "WORKTREE" else None,
+                lhs_relpath=old_p,
+            )
+        )
 
-    total_added = sum(d["added"] for ds in step_diffs.values() for d in ds) + sum(d["added"] for d in drift)
-    total_removed = sum(d["removed"] for ds in step_diffs.values() for d in ds) + sum(d["removed"] for d in drift)
-    planned_unique = {t.relpath for s in plan.steps for t in s.targets}
+    # Surface untagged/worktree deltas on commit-claimed files so edits are never silently lost.
+    for rel in sorted(latest_tagged):
+        _, last_sha = latest_tagged[rel]
+        if head_rev != "WORKTREE" and last_sha == head_sha:
+            pass
+        else:
+            last_bytes = read_file_bytes(repo, last_sha, rel)
+            head_bytes = read_file_bytes(repo, head_rev, rel)
+            if last_bytes != head_bytes:
+                if last_bytes is None and head_bytes is not None:
+                    ct = "A"
+                elif last_bytes is not None and head_bytes is None:
+                    ct = "D"
+                else:
+                    ct = "M"
+                entry = diff_single_file(
+                    repo,
+                    difft_cmd,
+                    None if ct == "A" else last_sha,
+                    None if ct == "D" else head_rev,
+                    rel,
+                    ct,
+                    gh_base,
+                    commit_sha=head_sha if head_rev != "WORKTREE" else None,
+                )
+                entry["driftReason"] = "untagged/worktree delta"
+                drift.append(entry)
 
-    return {
-        "base": base_rev,
-        "head": head_rev,
-        "bindingMode": "commit-tagged" if any_tagged else "path-fallback",
-        "totalFiles": len(all_changed),
-        "plannedFiles": len(planned_unique),
-        "driftFiles": len(drift),
-        "totalAdded": total_added,
-        "totalRemoved": total_removed,
-        "stepDiffs": step_diffs,
-        "stepMeta": step_meta,
-        "drift": drift,
-        "commits": [{"sha": c["sha"][:7], "subject": c["subject"]} for c in commits],
-    }
+        _, first_sha, first_old = earliest_tagged[rel]
+        first_parent = git_rev_parse(repo, f"{first_sha}^")
+        if first_parent and first_parent != base_sha:
+            pre_rel = first_old or rel
+            base_bytes = read_file_bytes(repo, base_rev, pre_rel)
+            pre_bytes = read_file_bytes(repo, first_parent, pre_rel)
+            if base_bytes != pre_bytes and not (first_old and first_old in latest_tagged):
+                if base_bytes is None and pre_bytes is not None:
+                    ct = "A"
+                elif base_bytes is not None and pre_bytes is None:
+                    ct = "D"
+                else:
+                    ct = "M"
+                entry = diff_single_file(
+                    repo,
+                    difft_cmd,
+                    None if ct == "A" else base_rev,
+                    None if ct == "D" else first_parent,
+                    pre_rel,
+                    ct,
+                    gh_base,
+                    commit_sha=first_parent,
+                )
+                entry["driftReason"] = "untagged/worktree delta"
+                drift.append(entry)
+
+    # Deduplicate line totals if a commit is referenced by multiple steps.
+    seen_totals: set[tuple[str, str, str, str]] = set()
+    total_added = 0
+    total_removed = 0
+    for d in [*(x for ds in step_diffs.values() for x in ds), *drift]:
+        tk = (d["relpath"], d.get("commit", ""), d.get("driftReason", ""), d.get("changeType", ""))
+        if tk in seen_totals:
+            continue
+        seen_totals.add(tk)
+        total_added += d["added"]
+        total_removed += d["removed"]
+
+    planned_unique = {t.relpath for s in plan.steps for t in s.targets if not t.relpath.startswith("<")}
+
+    return (
+        {
+            "base": base_rev,
+            "head": head_rev,
+            "bindingMode": "commit-tagged" if any_tagged else "path-fallback",
+            "totalFiles": len(all_changed),
+            "plannedFiles": len(planned_unique),
+            "driftFiles": len(drift),
+            "totalAdded": total_added,
+            "totalRemoved": total_removed,
+            "stepDiffs": step_diffs,
+            "stepMeta": step_meta,
+            "drift": drift,
+        },
+        commits,
+    )
 
 
 def json_safe_for_script(obj: Any) -> str:
     raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
-    return raw.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+    return (
+        raw.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
 
 
 HTML_TEMPLATE = r"""<!DOCTYPE html>
@@ -1209,7 +1436,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .badge-test { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
     .badge-mech { background: color-mix(in srgb, var(--muted-foreground) 16%, transparent); color: var(--muted-foreground); }
     .badge-warn { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
-    .layer-active { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+    .pill-active { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
     details > summary { list-style: none; cursor: pointer; }
     details > summary::-webkit-details-marker { display: none; }
     details[open] > summary .chev { transform: rotate(90deg); }
@@ -1223,6 +1450,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .accent-bar-primary { background: var(--primary); }
     .accent-bar-warning { background: var(--warning); }
     .accent-bar-muted { background: var(--muted-foreground); }
+    .kb-active { outline: 2px solid var(--primary); outline-offset: -2px; }
+    .progress-track { height: 3px; background: var(--secondary); overflow: hidden; }
+    .progress-fill { height: 100%; background: var(--success); transition: width 150ms ease; }
   </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
@@ -1231,17 +1461,54 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <script>
   (function () {
     const data = JSON.parse(document.getElementById("plan-data").textContent);
+    const STORAGE_KEY = `sres-plan-v1:${data.mode}:${data.plan.title}`;
+    const MAX_INITIAL_DIFF_ROWS = 200;
     const state = {
       attention: "focus",
       diffView: window.innerWidth < 768 ? "unified" : "split",
       verdict: "approve",
+      manualVerdict: false,
       selectedOption: {},
       notes: {},
+      reviewed: {},
+      fullDiff: {},
       openMap: {},
       editingNote: null,
       modalOpen: false,
-      feedbackText: ""
+      helpOpen: false,
+      copiedFeedback: false,
+      feedbackText: "",
+      kbIndex: -1
     };
+    let copiedTimer = null;
+
+    function loadDraft() {
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (!saved || typeof saved !== "object") return;
+        if (saved.notes && typeof saved.notes === "object") state.notes = saved.notes;
+        if (saved.selectedOption && typeof saved.selectedOption === "object") state.selectedOption = saved.selectedOption;
+        if (saved.reviewed && typeof saved.reviewed === "object") state.reviewed = saved.reviewed;
+        if (saved.verdict === "approve" || saved.verdict === "changes") state.verdict = saved.verdict;
+        if (typeof saved.manualVerdict === "boolean") state.manualVerdict = saved.manualVerdict;
+      } catch (_) {}
+    }
+
+    function saveDraft() {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          notes: state.notes,
+          selectedOption: state.selectedOption,
+          reviewed: state.reviewed,
+          verdict: state.verdict,
+          manualVerdict: state.manualVerdict
+        }));
+      } catch (_) {}
+    }
+
+    loadDraft();
 
     const app = document.getElementById("app");
     // @hl-start
@@ -1495,18 +1762,24 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
       return out || "&nbsp;";
     }
-    // @hl-end
-
     function inlineMd(s) {
       let out = esc(s);
-      out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => {
+      const codes = [];
+      out = out.replace(/`([^`]+)`/g, (_, code) => {
+        const idx = codes.length;
+        codes.push(`<code class="px-1 py-0.5 rounded bg-[var(--secondary)] text-[var(--code-foreground)] text-xs font-mono">${code}</code>`);
+        return `\uE000C${idx}\uE001`;
+      });
+      out = out.replace(/\[([^\]]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)\)/g, (_, label, url) => {
         if (/^https?:\/\//.test(url)) return `<a href="${url}" target="_blank" rel="noopener" class="underline text-[var(--link)]">${label}</a>`;
         return `<code class="px-1 py-0.5 rounded bg-[var(--secondary)] text-[var(--code-foreground)] text-xs font-mono">${label}</code>`;
       });
-      out = out.replace(/\*\*([^*]+)\*\*/g, "<strong class='font-semibold'>$1</strong>");
-      out = out.replace(/`([^`]+)`/g, "<code class='px-1 py-0.5 rounded bg-[var(--secondary)] text-[var(--code-foreground)] text-xs font-mono'>$1</code>");
+      out = out.replace(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold">$1</strong>');
+      out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+      out = out.replace(/\uE000C(\d+)\uE001/g, (_, i) => codes[Number(i)]);
       return out;
     }
+    // @hl-end
 
     function tagBadge(tag) {
       const t = tag.toLowerCase();
@@ -1556,7 +1829,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (state.attention === "all") return true;
       if (state.attention === "tests") return tags.some(t => t.includes("test"));
       if (state.attention === "drift") return hasDev || hasUntouched;
-      return true;
+      return stepImportance(step) !== "mechanical";
     }
 
     function stepDefaultOpen(step) {
@@ -1628,13 +1901,17 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return "";
     }
 
-    function renderDiffRows(rows, lang) {
+    function renderDiffRows(rows, lang, diffKey) {
       if (!rows || !rows.length) {
         return `<div class="p-3 text-xs text-[var(--muted-foreground)]">No displayable lines.</div>`;
       }
+      const isExpanded = !diffKey || Boolean(state.fullDiff[diffKey]);
+      const capped = !isExpanded && rows.length > MAX_INITIAL_DIFF_ROWS;
+      const shownRows = capped ? rows.slice(0, MAX_INITIAL_DIFF_ROWS) : rows;
+      let out = "";
       if (state.diffView === "unified") {
-        let out = `<div class="overflow-x-auto diff-grid"><table class="min-w-full border-collapse"><colgroup><col style="width:2.75rem"><col style="width:2.75rem"><col></colgroup>`;
-        for (const r of rows) {
+        out = `<div class="overflow-x-auto diff-grid"><table class="min-w-full border-collapse"><colgroup><col style="width:2.75rem"><col style="width:2.75rem"><col></colgroup>`;
+        for (const r of shownRows) {
           if (r.type === "sep") {
             out += `<tr><td colspan="3" class="px-3 py-0.5 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">... ${r.skipped} unchanged lines ...</td></tr>`;
             continue;
@@ -1649,76 +1926,104 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             out += `<tr><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${l.n}</td><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${ri.n}</td><td class="py-0 px-2 whitespace-pre">${renderSegs(ri.segs, "", lang)}</td></tr>`;
           } else {
             if (l && (l.changed || !ri)) {
-              out += `<tr class="diff-line-del"><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${l.n}</td><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">-</td><td class="py-0 px-2 whitespace-pre">${renderSegs(l.segs, "diff-tok-del", lang)}</td></tr>`;
+              out += `<tr class="diff-line-del"><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${l.n}</td><td class="py-0 px-1.5 text-right select-none text-[var(--error)] border-r border-[var(--border)]">−</td><td class="py-0 px-2 whitespace-pre">${renderSegs(l.segs, "diff-tok-del", lang)}</td></tr>`;
             }
             if (ri && (ri.changed || !l)) {
-              out += `<tr class="diff-line-add"><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">+</td><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${ri.n}</td><td class="py-0 px-2 whitespace-pre">${renderSegs(ri.segs, "diff-tok-add", lang)}</td></tr>`;
+              out += `<tr class="diff-line-add"><td class="py-0 px-1.5 text-right select-none text-[var(--success)] border-r border-[var(--border)]">+</td><td class="py-0 px-1.5 text-right select-none text-[var(--muted-foreground)] border-r border-[var(--border)]">${ri.n}</td><td class="py-0 px-2 whitespace-pre">${renderSegs(ri.segs, "diff-tok-add", lang)}</td></tr>`;
             }
           }
         }
-        return out + `</table></div>`;
-      }
-      // Split view with explicit colgroup so table-fixed gives line numbers 2.75rem instead of 25%.
-      let out = `<div class="overflow-x-auto diff-grid"><table class="table-fixed w-full border-collapse"><colgroup><col style="width:2.75rem"><col style="width:calc(50% - 2.75rem)"><col style="width:2.75rem"><col style="width:calc(50% - 2.75rem)"></colgroup>`;
-      for (const r of rows) {
-        if (r.type === "sep") {
-          out += `<tr><td colspan="4" class="px-3 py-0.5 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">... ${r.skipped} unchanged lines ...</td></tr>`;
-          continue;
+        out += `</table></div>`;
+      } else {
+        // Split view with explicit colgroup so line numbers stay compact and show +/− markers.
+        out = `<div class="overflow-x-auto diff-grid"><table class="table-fixed w-full border-collapse"><colgroup><col style="width:3.5rem"><col style="width:calc(50% - 3.5rem)"><col style="width:3.5rem"><col style="width:calc(50% - 3.5rem)"></colgroup>`;
+        for (const r of shownRows) {
+          if (r.type === "sep") {
+            out += `<tr><td colspan="4" class="px-3 py-0.5 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">... ${r.skipped} unchanged lines ...</td></tr>`;
+            continue;
+          }
+          if (r.type === "hunk") {
+            out += `<tr><td colspan="4" class="px-3 py-0.5 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">${esc(r.text)}</td></tr>`;
+            continue;
+          }
+          const l = r.lhs, ri = r.rhs;
+          const lCls = l && l.changed ? "diff-line-del" : "";
+          const rCls = ri && ri.changed ? "diff-line-add" : "";
+          const lGutter = l ? `${l.changed ? `<span class="inline-block w-2.5 text-left text-[var(--error)]">−</span>` : ""}${l.n}` : "";
+          const rGutter = ri ? `${ri.changed ? `<span class="inline-block w-2.5 text-left text-[var(--success)]">+</span>` : ""}${ri.n}` : "";
+          out += `<tr>
+            <td class="py-0 px-1.5 text-right select-none align-top text-[var(--muted-foreground)] border-r border-[var(--border)] ${lCls}">${lGutter}</td>
+            <td class="py-0 px-2 whitespace-pre-wrap [overflow-wrap:anywhere] align-top border-r border-[var(--border)] ${lCls}">${l ? renderSegs(l.segs, "diff-tok-del", lang) : ""}</td>
+            <td class="py-0 px-1.5 text-right select-none align-top text-[var(--muted-foreground)] border-r border-[var(--border)] ${rCls}">${rGutter}</td>
+            <td class="py-0 px-2 whitespace-pre-wrap [overflow-wrap:anywhere] align-top ${rCls}">${ri ? renderSegs(ri.segs, "diff-tok-add", lang) : ""}</td>
+          </tr>`;
         }
-        if (r.type === "hunk") {
-          out += `<tr><td colspan="4" class="px-3 py-0.5 text-xs text-[var(--muted-foreground)] bg-[var(--sidebar)] border-y border-[var(--border)]">${esc(r.text)}</td></tr>`;
-          continue;
-        }
-        const l = r.lhs, ri = r.rhs;
-        const lCls = l && l.changed ? "diff-line-del" : "";
-        const rCls = ri && ri.changed ? "diff-line-add" : "";
-        out += `<tr>
-          <td class="py-0 px-1.5 text-right select-none align-top text-[var(--muted-foreground)] border-r border-[var(--border)] ${lCls}">${l ? l.n : ""}</td>
-          <td class="py-0 px-2 whitespace-pre-wrap [overflow-wrap:anywhere] align-top border-r border-[var(--border)] ${lCls}">${l ? renderSegs(l.segs, "diff-tok-del", lang) : ""}</td>
-          <td class="py-0 px-1.5 text-right select-none align-top text-[var(--muted-foreground)] border-r border-[var(--border)] ${rCls}">${ri ? ri.n : ""}</td>
-          <td class="py-0 px-2 whitespace-pre-wrap [overflow-wrap:anywhere] align-top ${rCls}">${ri ? renderSegs(ri.segs, "diff-tok-add", lang) : ""}</td>
-        </tr>`;
+        out += `</table></div>`;
       }
-      return out + `</table></div>`;
+      if (capped) {
+        const remaining = rows.length - MAX_INITIAL_DIFF_ROWS;
+        out += `<div class="px-3 py-2 border-t border-[var(--border)] bg-[var(--sidebar)] flex items-center justify-between gap-2 text-xs">
+          <span class="text-[var(--muted-foreground)]">Showing first ${MAX_INITIAL_DIFF_ROWS} of ${rows.length} rows</span>
+          <button type="button" data-expand-diff="${esc(diffKey)}" class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--link)] hover:bg-[var(--accent)] font-medium">Show all ${rows.length} rows (${remaining} more)</button>
+        </div>`;
+      }
+      return out;
+    }
+
+    function diffCardKey(d, notePrefix) {
+      const suffix = d.dupCommit && d.commit ? `@${d.commit}` : (d.driftReason ? `@delta` : "");
+      return `${notePrefix}:${d.relpath}${suffix}`;
     }
 
     function renderDiffCard(d, notePrefix, parentOpenId) {
-      const suffix = d.dupCommit && d.commit ? `@${d.commit}` : "";
-      const noteKey = `${notePrefix}:${d.relpath}${suffix}`;
-      const detailId = `diff:${notePrefix}:${d.relpath}${suffix}`;
+      const diffKey = diffCardKey(d, notePrefix);
+      const noteKey = diffKey;
+      const detailId = `diff:${diffKey}`;
       const openIds = parentOpenId ? `${parentOpenId},${detailId}` : detailId;
       const hasNote = Boolean(state.notes[noteKey] && state.notes[noteKey].trim());
+      const isReviewed = Boolean(state.reviewed[diffKey]);
       const lang = detectLang(d.relpath, d.language);
       const ctBadge = d.changeType === "A"
         ? `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-test">A</span>`
         : d.changeType === "D"
         ? `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-risk">D</span>`
+        : d.changeType === "R"
+        ? `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-warn">R</span>`
         : `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-core">M</span>`;
       let statusBadge = "";
       if (d.kind === "ast_unchanged") statusBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-mech">AST unchanged</span>`;
       else if (d.kind === "binary") statusBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-warn">Binary</span>`;
       else if (d.kind === "unified") statusBadge = `<span class="px-1.5 py-0.5 rounded text-xs badge-mech">Unified fallback</span>`;
+      const extraBadges = [
+        d.outsideTargets ? `<span class="px-1.5 py-0.5 rounded text-xs badge-warn" title="Touched by this step's commit but not listed in step Targets">Outside Targets</span>` : "",
+        d.driftReason ? `<span class="px-1.5 py-0.5 rounded text-xs badge-warn">${esc(d.driftReason)}</span>` : "",
+      ].filter(Boolean).join("");
+      const pathLabel = d.oldPath ? `${d.oldPath} → ${d.relpath}` : d.relpath;
 
       let bodyHtml = "";
       if (d.kind === "binary") {
         bodyHtml = `<div class="p-3 text-xs text-[var(--muted-foreground)]">Binary asset: ${d.lhsBytes} B → ${d.rhsBytes} B (${d.rhsBytes - d.lhsBytes >= 0 ? "+" : ""}${d.rhsBytes - d.lhsBytes} B)</div>`;
       } else if (d.kind === "ast_unchanged") {
-        const rawId = `raw:${notePrefix}:${d.relpath}${suffix}`;
+        const rawId = `raw:${diffKey}`;
         bodyHtml = `<div class="p-3 text-xs text-[var(--muted-foreground)] space-y-2">
           <div>Formatting/whitespace only — syntax tree unchanged.</div>
-          ${d.rawUnified && d.rawUnified.length ? `<details data-detail-id="${esc(rawId)}" class="border border-[var(--border)] rounded" ${isOpen(rawId, false) ? "open" : ""}><summary class="px-2 py-1 text-xs font-medium bg-[var(--sidebar)]"><span class="chev mr-1">▸</span>Show raw whitespace diff (+${d.added} -${d.removed})</summary>${renderDiffRows(d.rawUnified, lang)}</details>` : ""}
+          ${d.rawUnified && d.rawUnified.length ? `<details data-detail-id="${esc(rawId)}" class="border border-[var(--border)] rounded" ${isOpen(rawId, false) ? "open" : ""}><summary class="px-2 py-1 text-xs font-medium bg-[var(--sidebar)]"><span class="chev mr-1">▸</span>Show raw whitespace diff (+${d.added} -${d.removed})</summary>${renderDiffRows(d.rawUnified, lang, rawId)}</details>` : ""}
         </div>`;
       } else {
-        bodyHtml = renderDiffRows(d.rows, lang);
+        bodyHtml = renderDiffRows(d.rows, lang, diffKey);
       }
 
-      return `<details data-detail-id="${esc(detailId)}" class="border border-[var(--border)] rounded-md bg-[var(--background)] overflow-hidden" ${isOpen(detailId, false) ? "open" : ""}>
+      return `<details data-detail-id="${esc(detailId)}" data-diff-key="${esc(diffKey)}" data-note-key="${esc(noteKey)}" data-open-ids="${esc(openIds)}" data-kb-card="diff" class="scroll-mt-28 border border-[var(--border)] rounded-md bg-[var(--background)] overflow-hidden transition-opacity ${isReviewed ? "opacity-70" : ""}" ${isOpen(detailId, false) ? "open" : ""}>
         <summary class="px-3 py-1.5 bg-[var(--sidebar)] flex flex-wrap items-center justify-between gap-2 hover:bg-[var(--accent)]">
-          <div class="flex items-center gap-2 min-w-0">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
             <span class="chev text-[var(--muted-foreground)]">▸</span>
+            <label class="flex items-center gap-1 cursor-pointer select-none" data-stop-prop="1" title="Mark file reviewed (shortcut: x)">
+              <input type="checkbox" data-toggle-reviewed="${esc(diffKey)}" ${isReviewed ? "checked" : ""} class="accent-[var(--success)] cursor-pointer" />
+            </label>
             ${ctBadge}
-            <code class="text-xs font-mono truncate">${esc(d.relpath)}</code>
+            <code class="text-xs font-mono truncate">${esc(pathLabel)}</code>
             ${statusBadge}
+            ${extraBadges}
           </div>
           <div class="flex items-center gap-2 text-xs shrink-0">
             ${d.kind !== "binary" ? `<span class="font-mono text-[var(--success)]">+${d.added}</span><span class="font-mono text-[var(--error)]">-${d.removed}</span>` : ""}
@@ -1754,7 +2059,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       } else {
         bodyHtml = `<div class="px-3 py-2 text-xs text-[var(--muted-foreground)]">${p.status === "new" ? "New file to be created." : "No source preview available."}</div>`;
       }
-      return `<details data-detail-id="${esc(detailId)}" class="border border-[var(--border)] rounded-md bg-[var(--background)] overflow-hidden" ${isOpen(detailId, false) ? "open" : ""}>
+      return `<details data-detail-id="${esc(detailId)}" data-note-key="${esc(noteKey)}" data-open-ids="${esc(openIds)}" data-kb-card="peek" class="scroll-mt-28 border border-[var(--border)] rounded-md bg-[var(--background)] overflow-hidden" ${isOpen(detailId, false) ? "open" : ""}>
         <summary class="px-3 py-1.5 bg-[var(--sidebar)] flex flex-wrap items-center justify-between gap-2 hover:bg-[var(--accent)]">
           <div class="flex items-center gap-2 min-w-0">
             <span class="chev text-[var(--muted-foreground)]">▸</span>
@@ -1841,7 +2146,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const cards = `<div class="grid grid-cols-1 gap-4">
         ${plan.decisions.map(d => {
           const opts = d.options || [];
-          const def = getDefaultOption(d);
           const sel = getSelectedOption(d);
           const changed = isDecisionChanged(d);
           const noteKey = `decision:${d.id}`;
@@ -1877,24 +2181,25 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               ? `<div class="mt-auto px-3 py-2 text-xs bg-[var(--sidebar)] border-t border-[var(--border)] text-[var(--foreground)]"><strong class="text-[var(--warning)]">If chosen:</strong> ${inlineMd(opt.flipImpact)}</div>`
               : "";
 
-            return `<button type="button" data-select-opt="${esc(d.id)}" data-opt-id="${esc(opt.id)}" aria-pressed="${isSel ? "true" : "false"}" class="text-left rounded-lg overflow-hidden flex flex-col cursor-pointer transition-colors ${borderCls}">
-              <div class="p-3 space-y-2.5 flex-1 w-full">
-                <div class="flex flex-wrap items-start justify-between gap-2">
-                  <div class="flex items-center gap-1.5 min-w-0">
-                    <span class="text-sm leading-none ${radioColor}">${isSel ? "●" : "○"}</span>
-                    <span class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Option ${esc(opt.id)}</span>
-                    ${isRec ? `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-core">Recommended</span>` : `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-mech">Alternative</span>`}
-                  </div>
-                </div>
+            return `<div role="group" aria-label="Option ${esc(opt.id)}: ${esc(opt.title)}" class="text-left rounded-lg overflow-hidden flex flex-col transition-colors ${borderCls}">
+              <button type="button" data-select-opt="${esc(d.id)}" data-opt-id="${esc(opt.id)}" aria-pressed="${isSel ? "true" : "false"}" class="w-full px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer bg-[var(--sidebar)] hover:bg-[var(--accent)] border-b border-[var(--border)]">
+                <span class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-sm leading-none ${radioColor}">${isSel ? "●" : "○"}</span>
+                  <span class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Option ${esc(opt.id)}</span>
+                  ${isRec ? `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-core">Recommended</span>` : `<span class="px-1.5 py-0.5 rounded text-xs font-medium badge-mech">Alternative</span>`}
+                </span>
+                <span class="text-xs font-medium ${isSel ? (isRec ? "text-[var(--primary)]" : "text-[var(--warning)]") : "text-[var(--link)]"}">${isSel ? "Selected" : "Select"}</span>
+              </button>
+              <div class="p-3 space-y-2.5 flex-1 w-full select-text">
                 <div class="font-bold text-sm leading-snug text-[var(--foreground)]">${inlineMd(opt.title)}</div>
                 ${opt.summary ? `<div class="text-xs leading-relaxed text-[var(--muted-foreground)]">${inlineMd(opt.summary)}</div>` : ""}
                 ${(prosHtml || consHtml) ? `<div class="space-y-1.5 pt-1 border-t border-[var(--border)]">${prosHtml}${consHtml}</div>` : ""}
               </div>
               ${flipHtml}
-            </button>`;
+            </div>`;
           }).join("");
 
-          return `<div class="rounded-lg border border-[var(--card-border)] ${changed ? "accent-warning" : "accent-primary"} bg-[var(--card)] overflow-hidden">
+          return `<div id="decision-${esc(d.id)}" class="scroll-mt-28 rounded-lg border border-[var(--card-border)] ${changed ? "accent-warning" : "accent-primary"} bg-[var(--card)] overflow-hidden">
             <div class="px-4 py-3 bg-[var(--sidebar)] border-b border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2 min-w-0">
                 <span class="px-1.5 py-0.5 rounded text-xs font-mono font-semibold badge-core">${esc(d.id)}</span>
@@ -1916,7 +2221,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       if (collapsible) {
         return `<section class="space-y-3">
-          <details data-detail-id="sec:decisions" class="rounded-lg border border-[var(--border)] bg-[var(--sidebar)] overflow-hidden" ${isOpen("sec:decisions", false) ? "open" : ""}>
+          <details data-detail-id="sec:decisions" class="scroll-mt-28 rounded-lg border border-[var(--border)] bg-[var(--sidebar)] overflow-hidden" ${isOpen("sec:decisions", false) ? "open" : ""}>
             <summary class="px-4 py-3 flex items-center justify-between gap-2 hover:bg-[var(--accent)]">
               <div class="flex items-center gap-2.5">
                 <span class="chev text-[var(--muted-foreground)]">▸</span>
@@ -1932,9 +2237,41 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
 
       return `<section class="space-y-3">
-        ${sectionHeader("accent-bar-primary", "Decisions", `<span class="px-1.5 py-0.5 rounded text-xs badge-core">${plan.decisions.length}</span>`, "Click an option card to confirm or switch before implementation")}
+        ${sectionHeader("accent-bar-primary", "Decisions", `<span class="px-1.5 py-0.5 rounded text-xs badge-core">${plan.decisions.length}</span>`, "Click Select on an option card to confirm or switch before implementation")}
         ${cards}
       </section>`;
+    }
+
+    function renderStepBullets(bullets) {
+      if (!bullets || !bullets.length) return "";
+      const items = bullets.map(b => {
+        if (typeof b === "string") return `<li>${inlineMd(b)}</li>`;
+        const subHtml = (b.sub && b.sub.length)
+          ? `<ul class="list-[circle] pl-5 mt-0.5 space-y-0.5">${b.sub.map(s => `<li>${inlineMd(s)}</li>`).join("")}</ul>`
+          : "";
+        return `<li>${inlineMd(b.text || "")}${subHtml}</li>`;
+      }).join("");
+      return `<ul class="list-disc pl-5 text-xs space-y-1 leading-relaxed">${items}</ul>`;
+    }
+
+    function getKbCards() {
+      return Array.from(app.querySelectorAll("main details[data-kb-card]")).filter(el => {
+        let p = el.parentElement;
+        while (p && p !== app) {
+          if (p.tagName === "DETAILS" && !p.open) return false;
+          p = p.parentElement;
+        }
+        return true;
+      });
+    }
+
+    function applyKbHighlight() {
+      app.querySelectorAll(".kb-active").forEach(el => el.classList.remove("kb-active"));
+      const cards = getKbCards();
+      if (!cards.length || state.kbIndex < 0) return;
+      if (state.kbIndex >= cards.length) state.kbIndex = cards.length - 1;
+      const el = cards[state.kbIndex];
+      el.classList.add("kb-active");
     }
 
     function render(opts) {
@@ -1947,7 +2284,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       let verifyBadge = "";
       if (isReview && verify.status) {
         const cls = verify.status === "pass" ? "badge-test" : verify.status === "fail" ? "badge-risk" : "badge-warn";
-        verifyBadge = `<span class="px-2 py-0.5 rounded text-xs font-medium ${cls}" title="${esc(verify.cmd || "")}">Verify: ${esc(verify.status.toUpperCase())}</span>`;
+        const tip = [verify.cmd, verify.note].filter(Boolean).join(" — ");
+        verifyBadge = `<span class="px-2 py-0.5 rounded text-xs font-medium ${cls}" title="${esc(tip)}">Verify: ${esc(verify.status.toUpperCase())}</span>`;
       }
 
       const fallbackBadge = isReview && !/^difftastic/i.test(data.engine || "")
@@ -1958,8 +2296,25 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         ? `<a href="${esc(data.issue.url)}" target="_blank" rel="noopener" class="px-2 py-0.5 rounded text-xs font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--link)] hover:bg-[var(--accent)] whitespace-nowrap">${esc(data.issue.id)} ↗</a>`
         : "";
 
+      // Compute reviewed progress across all review diff cards
+      let totalDiffCards = 0;
+      let reviewedDiffCards = 0;
+      if (isReview) {
+        const allKeys = new Set();
+        for (const step of plan.steps) {
+          for (const d of (rev.stepDiffs[step.id] || [])) allKeys.add(diffCardKey(d, step.id));
+        }
+        for (const d of (rev.drift || [])) allKeys.add(diffCardKey(d, "drift"));
+        totalDiffCards = allKeys.size;
+        for (const k of allKeys) {
+          if (state.reviewed[k]) reviewedDiffCards++;
+        }
+      }
+      const revPct = totalDiffCards > 0 ? Math.round((reviewedDiffCards / totalDiffCards) * 100) : 0;
+
+      const lineStatTitle = "AST-changed line counts from difftastic (reformatting/whitespace ignored); may differ from git diff --shortstat";
       const headerMetrics = isReview
-        ? `${rev.totalFiles} files · <span class="text-[var(--success)] font-mono">+${rev.totalAdded}</span> <span class="text-[var(--error)] font-mono">-${rev.totalRemoved}</span>${rev.driftFiles ? ` · <span class="px-1.5 py-0.5 rounded text-xs font-medium badge-warn">${rev.driftFiles} drift</span>` : ""}`
+        ? `${rev.totalFiles} files · <span title="${esc(lineStatTitle)}" class="cursor-help"><span class="text-[var(--success)] font-mono">+${rev.totalAdded}</span> <span class="text-[var(--error)] font-mono">-${rev.totalRemoved}</span></span>${totalDiffCards ? ` · <span class="font-mono">${reviewedDiffCards}/${totalDiffCards} reviewed</span>` : ""}${rev.driftFiles ? ` · <span class="px-1.5 py-0.5 rounded text-xs font-medium badge-warn">${rev.driftFiles} drift</span>` : ""}`
         : `${plan.steps.length} steps · ${plan.decisions.length} decisions`;
 
       const attentionPills = [
@@ -1969,7 +2324,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         ...(isReview ? [["drift", "Deviations & Drift"]] : [])
       ].map(([id, label]) => {
         const active = state.attention === id;
-        return `<button data-attention="${id}" class="px-2.5 py-1 rounded text-xs font-medium border whitespace-nowrap ${active ? "layer-active" : "border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--accent)]"}">${esc(label)}</button>`;
+        return `<button data-attention="${id}" class="px-2.5 py-1 rounded text-xs font-medium border whitespace-nowrap ${active ? "pill-active" : "border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--accent)]"}">${esc(label)}</button>`;
       }).join("");
 
       const deltaHtml = plan.deltaBullets && plan.deltaBullets.length
@@ -1982,16 +2337,30 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const overviewHtml = renderOverviewSection(plan);
 
       const driftList = isReview ? (rev.drift || []) : [];
-      const driftHtml = isReview && driftList.length
+      const showDrift = isReview && driftList.length && state.attention !== "tests";
+      const driftHtml = showDrift
         ? `<section class="space-y-3">
-             ${sectionHeader("accent-bar-warning", "Scope Drift", `<span class="px-1.5 py-0.5 rounded text-xs font-semibold badge-warn">${driftList.length}</span>`, "Modified files not claimed by any planned step")}
+             ${sectionHeader("accent-bar-warning", "Scope Drift", `<span class="px-1.5 py-0.5 rounded text-xs font-semibold badge-warn">${driftList.length}</span>`, "Modified files unclaimed by planned steps or untagged/worktree deltas on claimed files")}
              <div class="p-3 rounded-lg border border-[var(--warning)] accent-warning bg-[var(--card)] space-y-2">
                ${driftList.map(d => renderDiffCard(d, "drift", "")).join("")}
              </div>
            </section>`
         : "";
 
+      // Map stepId -> governing decisions for Step -> Decision back-chips
+      const stepDecisionsMap = {};
+      for (const d of (plan.decisions || [])) {
+        for (const sid of (d.affects || [])) {
+          if (!stepDecisionsMap[sid]) stepDecisionsMap[sid] = [];
+          stepDecisionsMap[sid].push(d);
+        }
+      }
+
       const visibleSteps = plan.steps.filter(stepHasAttention);
+      const hiddenMechCount = state.attention === "focus"
+        ? plan.steps.filter(s => stepImportance(s) === "mechanical").length
+        : 0;
+
       const stepsCardsHtml = visibleSteps.map(step => {
         const imp = stepImportance(step);
         const detailId = `step:${step.id}`;
@@ -2001,54 +2370,90 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const peeks = !isReview ? (data.peeks[step.id] || []) : [];
         const sAdd = diffs.reduce((a, d) => a + (d.added || 0), 0);
         const sDel = diffs.reduce((a, d) => a + (d.removed || 0), 0);
+        const sRev = isReview ? diffs.filter(d => state.reviewed[diffCardKey(d, step.id)]).length : 0;
         const noteKey = `step:${step.id}`;
         const hasNote = Boolean(state.notes[noteKey] && state.notes[noteKey].trim());
         const untouched = sm.untouched || [];
+        const govDecisions = stepDecisionsMap[step.id] || [];
+        const allPlaceholderTargets = (step.targets || []).length > 0 && step.targets.every(t => String(t.relpath || "").startsWith("<"));
 
         const commitPills = (sm.commits || []).map(c =>
           `<span class="px-1.5 py-0.5 rounded text-xs font-mono bg-[var(--secondary)] text-[var(--code-foreground)]" title="${esc(c.subject)}">${esc(c.sha)}</span>`
         ).join("");
+        const decisionChips = govDecisions.map(d =>
+          `<button type="button" data-jump-decision="${esc(d.id)}" title="${esc(d.title)}" class="px-1.5 py-0.5 rounded text-xs font-mono border border-[var(--border)] bg-[var(--background)] text-[var(--link)] hover:bg-[var(--accent)] whitespace-nowrap">${esc(d.id)}</button>`
+        ).join("");
 
         const filesLabel = isReview ? `Changed Files (${diffs.length})` : `Target Files (${peeks.length})`;
-        const innerList = isReview
-          ? (diffs.length ? diffs.map(d => renderDiffCard(d, step.id, detailId)).join("") : `<div class="text-xs text-[var(--muted-foreground)]">No matched diffs for this step.</div>`)
-          : peeks.map(p => renderPeekCard(p, step.id)).join("");
+        const fileCount = isReview ? diffs.length : peeks.length;
+        const allFilesOpen = fileCount >= 2 && (isReview
+          ? diffs.every(d => isOpen(`diff:${diffCardKey(d, step.id)}`, false))
+          : peeks.every(p => isOpen(`peek:${step.id}:${p.copyLoc}`, false)));
+        const stepExpandBtn = fileCount >= 2
+          ? `<button type="button" data-step-expand="${esc(step.id)}" data-step-expand-open="${allFilesOpen ? "0" : "1"}" class="px-2 py-0.5 rounded text-xs border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">${allFilesOpen ? "Collapse files" : "Expand files"}</button>`
+          : "";
 
-        return `<details data-detail-id="${esc(detailId)}" class="rounded-lg border overflow-hidden ${stepCardClasses(imp)}" ${open ? "open" : ""}>
+        let innerList = "";
+        if (isReview) {
+          if (diffs.length) {
+            innerList = diffs.map(d => renderDiffCard(d, step.id, detailId)).join("");
+          } else if (allPlaceholderTargets) {
+            innerList = `<div class="text-xs text-[var(--muted-foreground)]">Session artifact / verification step (no repo diff expected).</div>`;
+          } else {
+            innerList = `<div class="text-xs text-[var(--muted-foreground)]">No matched diffs for this step.</div>`;
+          }
+        } else {
+          innerList = peeks.length
+            ? peeks.map(p => renderPeekCard(p, step.id)).join("")
+            : (allPlaceholderTargets ? `<div class="text-xs text-[var(--muted-foreground)]">Session artifact / verification step (no repo diff expected).</div>` : "");
+        }
+
+        return `<details data-detail-id="${esc(detailId)}" data-note-key="${esc(noteKey)}" data-open-ids="${esc(detailId)}" data-kb-card="step" class="scroll-mt-28 rounded-lg border overflow-hidden ${stepCardClasses(imp)}" ${open ? "open" : ""}>
           <summary class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 hover:bg-[var(--accent)]">
             <div class="flex flex-wrap items-center gap-2 min-w-0">
               <span class="chev text-[var(--muted-foreground)]">▸</span>
               <span class="text-xs font-semibold text-[var(--muted-foreground)]">Step ${step.num}</span>
               <span class="${imp === "mechanical" ? "font-medium text-sm" : "font-semibold text-sm"}">${esc(step.title)}</span>
               ${(step.tags || []).map(tagBadge).join("")}
+              ${decisionChips}
               ${step.deviation ? `<span class="px-1.5 py-0.5 rounded text-xs badge-warn">Deviation</span>` : ""}
               ${untouched.length ? `<span class="px-1.5 py-0.5 rounded text-xs badge-warn">Untouched (${untouched.length})</span>` : ""}
               ${commitPills}
             </div>
             <div class="flex items-center gap-2 text-xs shrink-0">
-              ${isReview ? `<span class="font-mono text-[var(--success)]">+${sAdd}</span><span class="font-mono text-[var(--error)]">-${sDel}</span><span class="text-[var(--muted-foreground)]">${diffs.length} file(s)</span>` : `<span class="text-[var(--muted-foreground)]">${peeks.length} target(s)</span>`}
+              ${isReview ? `<span class="font-mono text-[var(--success)]">+${sAdd}</span><span class="font-mono text-[var(--error)]">-${sDel}</span><span class="text-[var(--muted-foreground)]">${diffs.length} file(s)${diffs.length ? ` · ${sRev}/${diffs.length} reviewed` : ""}</span>` : `<span class="text-[var(--muted-foreground)]">${peeks.length} target(s)</span>`}
               <button type="button" data-note-edit="${esc(noteKey)}" data-open-ids="${esc(detailId)}" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--accent)]">${hasNote ? "Edit Note" : "+ Note"}</button>
             </div>
           </summary>
           <div class="px-4 pb-4 pt-3 border-t border-[var(--card-border)] space-y-3">
-            ${step.bullets.length ? `<ul class="list-disc pl-5 text-xs space-y-1 leading-relaxed">${step.bullets.map(b => `<li>${inlineMd(b)}</li>`).join("")}</ul>` : ""}
+            ${renderStepBullets(step.bullets)}
             ${step.risk ? `<div class="px-3 py-2 rounded text-xs badge-risk"><strong>Risk:</strong> ${inlineMd(step.risk)}</div>` : ""}
             ${step.deviation ? `<div class="px-3 py-2 rounded text-xs badge-warn"><strong>Deviation:</strong> ${inlineMd(step.deviation)}</div>` : ""}
             ${untouched.length ? `<div class="px-3 py-2 rounded text-xs badge-warn"><strong>Planned but Untouched:</strong> ${untouched.map(u => `<code class="font-mono">${esc(u)}</code>`).join(", ")}</div>` : ""}
             ${renderNoteBlock(noteKey, `Feedback for Step ${step.num}...`)}
             <div class="space-y-2 pt-2 border-t border-[var(--border)]">
-              <div class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">${filesLabel}</div>
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">${filesLabel}</div>
+                ${stepExpandBtn}
+              </div>
               <div class="space-y-1.5">${innerList}</div>
             </div>
           </div>
         </details>`;
       }).join("");
 
+      const hiddenNotice = hiddenMechCount > 0
+        ? `<div class="px-3 py-2 rounded border border-[var(--border)] bg-[var(--sidebar)] text-xs text-[var(--muted-foreground)] flex flex-wrap items-center justify-between gap-2">
+             <span>${hiddenMechCount} mechanical step(s) hidden in Focus mode.</span>
+             <button type="button" data-attention="all" class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--link)] hover:bg-[var(--accent)] font-medium">Show All</button>
+           </div>`
+        : "";
+
       const stepsSectionTitle = isReview ? "Changes by Step" : "Execution Steps";
       const stepsSectionSub = isReview ? "Click any file for AST diff" : "Click any target for source peek";
       const stepsSectionHtml = `<section class="space-y-3">
         ${sectionHeader("accent-bar-primary", stepsSectionTitle, `<span class="px-1.5 py-0.5 rounded text-xs badge-mech">${visibleSteps.length}</span>`, stepsSectionSub)}
-        <div class="space-y-3">${stepsCardsHtml || `<div class="p-4 rounded border border-[var(--border)] text-xs text-[var(--muted-foreground)]">No steps match the current filter.</div>`}</div>
+        <div class="space-y-3">${stepsCardsHtml || `<div class="p-4 rounded border border-[var(--border)] text-xs text-[var(--muted-foreground)]">No steps match the current filter.</div>`}${hiddenNotice}</div>
       </section>`;
 
       const mainSectionsHtml = isReview
@@ -2059,40 +2464,54 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const noteCount = Object.values(state.notes).filter(v => v && v.trim()).length;
 
       app.innerHTML = `
-        <header class="sticky-top border-b border-[var(--card-border)] px-4 sm:px-6 py-3 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-2 min-w-0">
-              <span class="px-2 py-0.5 rounded text-xs font-bold ${isReview ? "badge-test" : "badge-core"}">${isReview ? "REVIEW" : "PLAN"}</span>
-              ${issueBadge}
-              <h1 class="text-base font-bold tracking-tight truncate">${esc(plan.title)}</h1>
-              ${fallbackBadge}
-              ${verifyBadge}
+        <header class="sticky-top border-b border-[var(--card-border)]">
+          <div class="px-3 py-2 sm:px-6 sm:py-3 space-y-1.5 sm:space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <span class="px-2 py-0.5 rounded text-xs font-bold ${isReview ? "badge-test" : "badge-core"}">${isReview ? "REVIEW" : "PLAN"}</span>
+                ${issueBadge}
+                <h1 class="text-base font-bold tracking-tight truncate">${esc(plan.title)}</h1>
+                ${fallbackBadge}
+                ${verifyBadge}
+              </div>
+              <div class="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">${headerMetrics}</div>
             </div>
-            <div class="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">${headerMetrics}</div>
-          </div>
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5">${attentionPills}</div>
-            <div class="flex items-center gap-1.5 text-xs">
-              ${isReview ? `<button data-diffview="split" class="px-2 py-1 rounded border ${state.diffView === "split" ? "layer-active" : "border-[var(--border)] bg-[var(--card)]"}">Split</button>
-              <button data-diffview="unified" class="px-2 py-1 rounded border ${state.diffView === "unified" ? "layer-active" : "border-[var(--border)] bg-[var(--card)]"}">Unified</button>` : ""}
-              <button data-expand="1" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">Expand All</button>
-              <button data-expand="0" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">Collapse All</button>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">${attentionPills}</div>
+              <div class="flex items-center gap-1.5 text-xs">
+                ${isReview ? `<button data-diffview="split" class="px-2 py-1 rounded border ${state.diffView === "split" ? "pill-active" : "border-[var(--border)] bg-[var(--card)]"}">Split</button>
+                <button data-diffview="unified" class="px-2 py-1 rounded border ${state.diffView === "unified" ? "pill-active" : "border-[var(--border)] bg-[var(--card)]"}">Unified</button>` : ""}
+                <button data-expand="1" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">Expand All</button>
+                <button data-expand="0" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--accent)]">Collapse All</button>
+              </div>
             </div>
           </div>
+          ${isReview && totalDiffCards > 0 ? `<div class="progress-track" title="${reviewedDiffCards} of ${totalDiffCards} files reviewed (${revPct}%)"><div class="progress-fill" style="width:${revPct}%"></div></div>` : ""}
         </header>
 
-        <main class="px-4 sm:px-6 py-6 space-y-8">
+        <main class="px-3 sm:px-6 py-5 sm:py-6 space-y-8">
           ${mainSectionsHtml}
         </main>
 
-        <footer class="sticky-bot border-t border-[var(--card-border)] px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2 text-xs">
+        <footer class="sticky-bot border-t border-[var(--card-border)] px-3 py-2 sm:px-6 sm:py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
             <button data-verdict="approve" class="px-2.5 py-1 rounded border font-medium ${state.verdict === "approve" ? "badge-test border-[var(--success)]" : "border-[var(--border)] bg-[var(--background)]"}">Approve</button>
             <button data-verdict="changes" class="px-2.5 py-1 rounded border font-medium ${state.verdict === "changes" ? "badge-risk border-[var(--error)]" : "border-[var(--border)] bg-[var(--background)]"}">Request Changes</button>
             <span class="text-[var(--muted-foreground)]">${changedCount} decision(s) changed · ${noteCount} note(s)</span>
+            <button type="button" id="kb-help-btn" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:bg-[var(--accent)]" title="Shortcuts: j/k cycle, Enter open/close, x mark reviewed, n note, d Split/Unified">?</button>
           </div>
-          <button id="copy-feedback-btn" class="px-3 py-1.5 rounded text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">Copy Feedback for Chat</button>
+          <button id="copy-feedback-btn" class="px-3 py-1.5 rounded text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">${state.copiedFeedback ? "Copied ✓" : "Copy Feedback for Chat"}</button>
         </footer>
+
+        ${state.helpOpen ? `<div class="fixed bottom-14 left-4 z-50 rounded-lg border border-[var(--border)] bg-[var(--card)] p-3 text-xs space-y-1 shadow-lg">
+          <div class="font-semibold text-[var(--foreground)] mb-1">Keyboard Shortcuts</div>
+          <div><kbd class="px-1 rounded bg-[var(--secondary)] font-mono">j</kbd> / <kbd class="px-1 rounded bg-[var(--secondary)] font-mono">k</kbd> Next / previous card</div>
+          <div><kbd class="px-1 rounded bg-[var(--secondary)] font-mono">Enter</kbd> Expand / collapse active card</div>
+          ${isReview ? `<div><kbd class="px-1 rounded bg-[var(--secondary)] font-mono">x</kbd> Toggle reviewed on active file</div>` : ""}
+          <div><kbd class="px-1 rounded bg-[var(--secondary)] font-mono">n</kbd> Add / edit note on active card</div>
+          ${isReview ? `<div><kbd class="px-1 rounded bg-[var(--secondary)] font-mono">d</kbd> Toggle Split / Unified diff</div>` : ""}
+          <div><kbd class="px-1 rounded bg-[var(--secondary)] font-mono">Esc</kbd> Close dialog</div>
+        </div>` : ""}
 
         ${state.modalOpen ? `<div class="fixed inset-0 z-50 flex items-center justify-center p-4" style="background: color-mix(in srgb, var(--background) 80%, transparent);">
           <div class="w-full max-w-lg rounded-lg border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
@@ -2107,11 +2526,43 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       `;
 
       // Handlers
+      app.querySelectorAll("[data-stop-prop]").forEach(el => {
+        el.addEventListener("click", ev => ev.stopPropagation());
+      });
+      app.querySelectorAll("[data-toggle-reviewed]").forEach(cb => cb.addEventListener("change", ev => {
+        ev.stopPropagation();
+        const key = cb.getAttribute("data-toggle-reviewed");
+        if (cb.checked) state.reviewed[key] = true;
+        else delete state.reviewed[key];
+        saveDraft();
+        render();
+      }));
+      app.querySelectorAll("[data-expand-diff]").forEach(btn => btn.addEventListener("click", ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        state.fullDiff[btn.getAttribute("data-expand-diff")] = true;
+        render();
+      }));
+      app.querySelectorAll("[data-step-expand]").forEach(btn => btn.addEventListener("click", ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        const sid = btn.getAttribute("data-step-expand");
+        const open = btn.getAttribute("data-step-expand-open") === "1";
+        snapshotOpenState();
+        const step = plan.steps.find(s => s.id === sid);
+        if (step) {
+          if (isReview) {
+            for (const d of (rev.stepDiffs[sid] || [])) state.openMap[`diff:${diffCardKey(d, sid)}`] = open;
+          } else {
+            for (const p of (data.peeks[sid] || [])) state.openMap[`peek:${sid}:${p.copyLoc}`] = open;
+          }
+        }
+        render({ skipSnapshot: true });
+      }));
       app.querySelectorAll("[data-attention]").forEach(btn => btn.addEventListener("click", () => {
         state.attention = btn.getAttribute("data-attention");
         for (const k of Object.keys(state.openMap)) {
           if (k.startsWith("step:")) delete state.openMap[k];
         }
+        state.kbIndex = -1;
         render({ skipSnapshot: true });
       }));
       app.querySelectorAll("[data-diffview]").forEach(btn => btn.addEventListener("click", () => {
@@ -2130,22 +2581,35 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const did = btn.getAttribute("data-select-opt");
         const oid = btn.getAttribute("data-opt-id");
         state.selectedOption[did] = oid;
-        const d = (data.plan.decisions || []).find(x => x.id === did);
-        const def = d ? getDefaultOption(d) : null;
-        if (def && oid !== def.id) state.verdict = "changes";
+        const anyChanged = (data.plan.decisions || []).some(isDecisionChanged);
+        if (anyChanged) state.verdict = "changes";
+        else if (!state.manualVerdict) state.verdict = "approve";
+        saveDraft();
         render();
       }));
       app.querySelectorAll("[data-jump-step]").forEach(btn => btn.addEventListener("click", () => {
         const sid = btn.getAttribute("data-jump-step");
         snapshotOpenState();
-        if (state.attention !== "focus" && state.attention !== "all") state.attention = "all";
+        const targetStep = (plan.steps || []).find(s => s.id === sid);
+        if (state.attention !== "all" && targetStep && !stepHasAttention(targetStep)) state.attention = "all";
         state.openMap[`step:${sid}`] = true;
         render({ skipSnapshot: true });
         const target = app.querySelector(`details[data-detail-id="${CSS.escape("step:" + sid)}"]`);
         if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
       }));
+      app.querySelectorAll("[data-jump-decision]").forEach(btn => btn.addEventListener("click", ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        const did = btn.getAttribute("data-jump-decision");
+        snapshotOpenState();
+        if (isReview) state.openMap["sec:decisions"] = true;
+        render({ skipSnapshot: true });
+        const target = document.getElementById(`decision-${did}`);
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }));
       app.querySelectorAll("[data-verdict]").forEach(btn => btn.addEventListener("click", () => {
         state.verdict = btn.getAttribute("data-verdict");
+        state.manualVerdict = true;
+        saveDraft();
         render();
       }));
       app.querySelectorAll("[data-copy]").forEach(btn => btn.addEventListener("click", ev => {
@@ -2173,6 +2637,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           const val = inp.value.trim();
           if (val) state.notes[key] = val;
           else delete state.notes[key];
+          saveDraft();
         }
         state.editingNote = null;
         render();
@@ -2185,6 +2650,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       app.querySelectorAll("[data-note-del]").forEach(btn => btn.addEventListener("click", ev => {
         ev.preventDefault(); ev.stopPropagation();
         delete state.notes[btn.getAttribute("data-note-del")];
+        saveDraft();
         render();
       }));
       app.querySelectorAll("[data-note-input]").forEach(inp => inp.addEventListener("keydown", ev => {
@@ -2194,6 +2660,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           const val = inp.value.trim();
           if (val) state.notes[key] = val;
           else delete state.notes[key];
+          saveDraft();
           state.editingNote = null;
           render();
         } else if (ev.key === "Escape") {
@@ -2201,18 +2668,96 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           render();
         }
       }));
+      const kh = document.getElementById("kb-help-btn");
+      if (kh) kh.addEventListener("click", () => { state.helpOpen = !state.helpOpen; render(); });
       const cf = document.getElementById("copy-feedback-btn");
       if (cf) cf.addEventListener("click", () => {
         state.feedbackText = buildFeedbackMarkdown();
-        copyText(state.feedbackText, cf);
         state.modalOpen = true;
+        state.copiedFeedback = true;
+        if (copiedTimer) clearTimeout(copiedTimer);
+        copiedTimer = setTimeout(() => {
+          state.copiedFeedback = false;
+          const btn = document.getElementById("copy-feedback-btn");
+          if (btn) btn.textContent = "Copy Feedback for Chat";
+        }, 1500);
+        copyText(state.feedbackText, null);
         render();
         const ta = document.getElementById("feedback-ta");
         if (ta) ta.select();
       });
       const cm = document.getElementById("close-modal-btn");
       if (cm) cm.addEventListener("click", () => { state.modalOpen = false; render(); });
+
+      applyKbHighlight();
     }
+
+    document.addEventListener("keydown", ev => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const tag = (ev.target && ev.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (ev.target && ev.target.isContentEditable)) return;
+      if (ev.key === "Escape") {
+        if (state.modalOpen || state.helpOpen) {
+          state.modalOpen = false;
+          state.helpOpen = false;
+          render();
+        }
+        return;
+      }
+      if (state.modalOpen) return;
+      const cards = getKbCards();
+      if (ev.key === "j" && cards.length) {
+        ev.preventDefault();
+        state.kbIndex = Math.min(cards.length - 1, state.kbIndex + 1);
+        applyKbHighlight();
+        cards[state.kbIndex].scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else if (ev.key === "k" && cards.length) {
+        ev.preventDefault();
+        state.kbIndex = Math.max(0, state.kbIndex - 1);
+        applyKbHighlight();
+        cards[state.kbIndex].scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else if (ev.key === "Enter" && state.kbIndex >= 0 && cards[state.kbIndex]) {
+        if (tag === "BUTTON" || tag === "A") return;
+        ev.preventDefault();
+        const el = cards[state.kbIndex];
+        el.open = !el.open;
+        const id = el.getAttribute("data-detail-id");
+        if (id) state.openMap[id] = el.open;
+      } else if (ev.key === "x" && data.mode === "review" && state.kbIndex >= 0 && cards[state.kbIndex]) {
+        const diffKey = cards[state.kbIndex].getAttribute("data-diff-key");
+        if (diffKey) {
+          ev.preventDefault();
+          if (state.reviewed[diffKey]) delete state.reviewed[diffKey];
+          else state.reviewed[diffKey] = true;
+          saveDraft();
+          render();
+        }
+      } else if (ev.key === "n" && state.kbIndex >= 0 && cards[state.kbIndex]) {
+        const nk = cards[state.kbIndex].getAttribute("data-note-key");
+        if (nk) {
+          ev.preventDefault();
+          snapshotOpenState();
+          const openIds = (cards[state.kbIndex].getAttribute("data-open-ids") || "").split(",").filter(Boolean);
+          for (const id of openIds) state.openMap[id] = true;
+          state.editingNote = nk;
+          render({ skipSnapshot: true });
+          const inp = app.querySelector("[data-note-input]");
+          if (inp) {
+            inp.focus();
+            inp.scrollIntoView({ block: "nearest" });
+          }
+        }
+      } else if (ev.key === "d" && data.mode === "review") {
+        ev.preventDefault();
+        state.diffView = state.diffView === "split" ? "unified" : "split";
+        render();
+      } else if (ev.key === "?") {
+        ev.preventDefault();
+        state.helpOpen = !state.helpOpen;
+        render();
+      }
+    });
+
     render();
   })();
   </script>
@@ -2240,8 +2785,6 @@ def plan_to_dict(plan: ParsedPlan) -> dict[str, Any]:
             {
                 "id": d.id,
                 "title": d.title,
-                "default": d.default,
-                "alternative": d.alternative,
                 "tags": d.tags,
                 "context": d.context,
                 "affects": d.affects,
@@ -2269,8 +2812,6 @@ def plan_to_dict(plan: ParsedPlan) -> dict[str, Any]:
                 "bullets": s.bullets,
                 "risk": s.risk,
                 "deviation": s.deviation,
-                "commitHint": s.commit_hint,
-                "layers": s.layers,
                 "targets": [
                     {
                         "label": t.label,
@@ -2278,7 +2819,6 @@ def plan_to_dict(plan: ParsedPlan) -> dict[str, Any]:
                         "startLine": t.start_line,
                         "endLine": t.end_line,
                         "isNew": t.is_new,
-                        "layer": t.layer,
                     }
                     for t in s.targets
                 ],
@@ -2306,7 +2846,7 @@ def resolve_default_head(repo: Path) -> str:
 def _extract_sres_id(text: str, allow_compact: bool = False) -> str | None:
     if not text:
         return None
-    pat = r"\bsres?-?(\d+)\b" if allow_compact else r"\bSRES?-(\d+)\b"
+    pat = r"(?:^|[/\-_])sres?-(\d+)(?:$|[/\-_])" if allow_compact else r"\bSRES?-(\d+)\b"
     m = re.search(pat, text, re.IGNORECASE)
     if not m:
         return None
@@ -2366,7 +2906,6 @@ def build_payload(
             "mode": "plan",
             "engine": f"source peeks ({plan_ref or 'worktree'})",
             "issue": issue_obj,
-            "layers": SRES_LAYERS,
             "plan": plan_to_dict(plan),
             "peeks": build_peeks(plan, repo, plan_ref, gh_base),
             "verify": {},
@@ -2374,13 +2913,12 @@ def build_payload(
     difft_cmd, engine_ver = resolve_difft_cmd(repo)
     base = base_rev or resolve_default_base(repo)
     head = head_rev or resolve_default_head(repo)
-    review = build_review_data(plan, repo, base, head, difft_cmd, gh_base)
-    issue_obj = detect_linear_issue(plan, repo, explicit=issue, commits=review.get("commits"))
+    review, commits = build_review_data(plan, repo, base, head, difft_cmd, gh_base)
+    issue_obj = detect_linear_issue(plan, repo, explicit=issue, commits=commits)
     return {
         "mode": "review",
         "engine": engine_ver,
         "issue": issue_obj,
-        "layers": SRES_LAYERS,
         "plan": plan_to_dict(plan),
         "review": review,
         "verify": {"status": verify_status, "cmd": verify_cmd, "note": verify_note},
@@ -2403,6 +2941,8 @@ def run_self_test() -> int:
         rs_file.write_text("pub fn step(x: u32) -> u32 {\n    let y = x + 1;\n    y * 2\n}\n", encoding="utf-8")
         fmt_file = repo / "sres_emulator/src/common/fmt.rs"
         fmt_file.write_text("pub fn id(a: u8) -> u8 {\n    a + 1\n}\n", encoding="utf-8")
+        old_file = repo / "sres_emulator/src/common/old_name.rs"
+        old_file.write_text("pub fn moved() -> u8 {\n    1\n}\n", encoding="utf-8")
         bin_file = repo / "asset.bin"
         bin_file.write_bytes(b"\x00\x01\x02\x03")
         run_cmd(["git", "add", "-A"], cwd=repo, check=True)
@@ -2410,15 +2950,17 @@ def run_self_test() -> int:
         base_sha = git_rev_parse(repo, "HEAD")
         assert base_sha
 
-        # Tagged [step-1] commit modifying rs_file and fmt_file (formatting only)
+        # Tagged [step-1] commit modifying rs_file, fmt_file (formatting only), and an unlisted file
         rs_file.write_text("pub fn step(x: u32) -> u32 {\n    let y = x + 2;\n    let z = y * 3;\n    z\n}\n", encoding="utf-8")
         fmt_file.write_text("pub fn id(a: u8) -> u8 {\n    a+1\n}\n", encoding="utf-8")
+        (repo / "unlisted.txt").write_text("outside targets\n", encoding="utf-8")
         run_cmd(["git", "add", "-A"], cwd=repo, check=True)
         run_cmd(["git", "commit", "-m", "[step-1]: update step logic"], cwd=repo, check=True)
 
-        # Drift commit + binary change
-        (repo / "extra.txt").write_text("unplanned </script> <b>tag</b>\n", encoding="utf-8")
+        # Drift commit + binary change + git mv rename
+        (repo / "extra.txt").write_text("unplanned </script> <b>tag</b>\u2028next\n", encoding="utf-8")
         bin_file.write_bytes(b"\x00\x01\x02\x03\x04\x05")
+        run_cmd(["git", "mv", "sres_emulator/src/common/old_name.rs", "sres_emulator/src/common/new_name.rs"], cwd=repo, check=True)
         run_cmd(["git", "add", "-A"], cwd=repo, check=True)
         run_cmd(["git", "commit", "-m", "untagged drift commit"], cwd=repo, check=True)
 
@@ -2443,17 +2985,23 @@ def run_self_test() -> int:
 - **Blast Radius**: 2 files.
 - **Verification**: `--self-test`
 
+> [!NOTE]
+> **Changed since ignored**
+> - Should not hijack delta after L0.
+
 ### Decisions
 
 | # | Decision | Planned Default | Rejected Alternative & Flip Impact |
 |---|---|---|---|
-| **D1** | Binding | **Commit tags** | *Path fallback.* Flip: shared diffs. |
+| **D1** | Binding `a\\|b` | **Commit tags** — uses `[step-N]` | *Path fallback* (`foo|bar`). Flip: shared diffs. |
 
 ## L1 · Semantic Steps
 
 ### Step 1 (`#step-1`): Update bus step `[Core]`
 - Now: adds 1 → Change: adds 2 and multiplies by 3.
-- **Risk**: Wrap overflow → verified by tests.
+  - Sub detail one with `code`
+  - Sub detail two
+- **Risk**: Wrap overflow → verified by `tests`.
 - **Targets**: [mod.rs](file://{rs_file}#L1-L4), [fmt.rs](file://{fmt_file}#L1-L3), `sres_emulator/src/main_bus/new.rs` *(new)*
 
 ### Step 2 (`#step-2`): Untouched step `[Mechanical]`
@@ -2463,15 +3011,36 @@ def run_self_test() -> int:
             encoding="utf-8",
         )
 
-        # 1. Test parser + plan mode
+        # 1. Test parser + plan mode (inline MD preserved, delta quote scoped, nested bullets, pipe table escapes, copyLoc end_line)
         plan_payload = build_payload(plan_md, "plan", repo, plan_ref=base_sha)
         p = plan_payload["plan"]
-        assert p["deltaBullets"] == ["Narrowed scope to step."], p["deltaBullets"]
+        assert p["deltaBullets"] == ["Narrowed scope to `step`."], p["deltaBullets"]
+        assert p["deltaTitle"] == "Changed since v1", p["deltaTitle"]
         assert len(p["decisions"]) == 1 and p["decisions"][0]["id"] == "D1"
         legacy_opts = p["decisions"][0]["options"]
         assert len(legacy_opts) == 2 and legacy_opts[0]["recommended"] is True
+        assert legacy_opts[0]["summary"] == "uses `[step-N]`", legacy_opts[0]
         assert legacy_opts[1]["id"] == "B" and legacy_opts[1]["flipImpact"] == "shared diffs.", legacy_opts
-        # Also test structured #### DN multi-option parsing
+        assert "foo|bar" in legacy_opts[1]["title"], legacy_opts[1]
+        assert p["steps"][0]["bullets"] == [
+            {
+                "text": "Now: adds 1 → Change: adds 2 and multiplies by 3.",
+                "sub": ["Sub detail one with `code`", "Sub detail two"],
+            }
+        ], p["steps"][0]["bullets"]
+        assert p["steps"][0]["risk"] == "Wrap overflow → verified by `tests`.", p["steps"][0]["risk"]
+        assert plan_payload["peeks"]["step-1"][0]["copyLoc"] == "sres_emulator/src/main_bus/mod.rs:1-4", plan_payload["peeks"]["step-1"][0]["copyLoc"]
+        assert plan_payload["peeks"]["step-1"][0]["status"] == "ok"
+        assert plan_payload["peeks"]["step-1"][2]["status"] == "new"
+        assert "layers" not in plan_payload and "layers" not in p["steps"][0]
+
+        # Test parse_targets balanced parens URL
+        paren_targets = parse_targets(f"[fn](file://{repo}/sres_emulator/src/foo(1).rs#L2-L5), `dir with space/a.rs`", repo)
+        assert paren_targets[0].relpath == "sres_emulator/src/foo(1).rs", paren_targets
+        assert paren_targets[0].start_line == 2 and paren_targets[0].end_line == 5, paren_targets
+        assert paren_targets[1].relpath == "dir with space/a.rs", paren_targets
+
+        # Also test structured #### DN multi-option parsing (semicolons in backticks/parens, missing Recommended fallback)
         struct_plan = parse_plan_markdown(
             """# Struct Test
 
@@ -2482,19 +3051,23 @@ def run_self_test() -> int:
 ### Decisions
 
 #### D1: Storage Layout `[Hard to Reverse]`
-- **Context**: Needs fast reads and compact saves.
+- **Context**: Needs fast reads and `compact` saves.
 - **Affects**: Step 1, Step 2
 - **Option A (`Recommended`)**: **Flat array** — Fixed-size struct array.
-  - **Pros**: Cache-friendly; zero alloc
+  - **Pros**: Cache-friendly (no ptr; fast); `a; b` zero alloc
   - **Cons**: Fixed capacity
 - **Option B**: **Vec heap** — Growable vector.
   - **Pros**: Dynamic size
   - **Cons**: Heap indirection
-  - **Flip impact**: Update save format and Step 1.
+  - **Flip impact**: Update save format and `Step 1`.
 - **Option C**: **Bitfield** — Packed representation.
   - **Pros**: Smallest snapshot
   - **Cons**: Complex accessors
   - **Flip impact**: Rewrite Step 1 and Step 2 helpers.
+
+#### D2: Fallback Default
+- **Option A**: **First** — No explicit recommended tag.
+- **Option B**: **Second** — Alternative.
 
 ## L1 · Semantic Steps
 
@@ -2503,56 +3076,91 @@ def run_self_test() -> int:
 """,
             repo,
         )
-        assert len(struct_plan.decisions) == 1
+        assert len(struct_plan.decisions) == 2
         sd = struct_plan.decisions[0]
         assert sd.id == "D1" and sd.tags == ["Hard to Reverse"]
-        assert sd.context == "Needs fast reads and compact saves."
+        assert sd.context == "Needs fast reads and `compact` saves."
         assert sd.affects == ["step-1", "step-2"], sd.affects
         assert [o.id for o in sd.options] == ["A", "B", "C"]
-        assert sd.options[0].recommended is True and sd.options[0].pros == ["Cache-friendly", "zero alloc"]
-        assert sd.options[1].flip_impact == "Update save format and Step 1."
+        assert sd.options[0].recommended is True
+        assert sd.options[0].pros == ["Cache-friendly (no ptr; fast)", "`a; b` zero alloc"], sd.options[0].pros
+        assert sd.options[1].flip_impact == "Update save format and `Step 1`."
         assert sd.options[2].cons == ["Complex accessors"]
+        assert struct_plan.decisions[1].options[0].recommended is True
         assert len(p["steps"]) == 2
         assert p["steps"][0]["tags"] == ["Core"]
         assert p["steps"][0]["targets"][2]["isNew"] is True
         assert normalize_relpath(".agents/rules/plan-style.md", repo) == ".agents/rules/plan-style.md"
         assert normalize_relpath(f"file://{repo}/.agents/skills/linear/SKILL.md", repo) == ".agents/skills/linear/SKILL.md"
-        assert plan_payload["peeks"]["step-1"][0]["status"] == "ok"
-        assert plan_payload["peeks"]["step-1"][2]["status"] == "new"
 
-        # 2. Test synthetic difft JSON normalization (unordered chunks + adjacent span merge)
+        # 2. Test synthetic difft JSON normalization (unordered chunks, adjacent merge, UTF-8 byte offsets, EOF sentinel)
         syn = {
             "language": "Rust",
             "status": "changed",
-            "aligned_lines": [[0, 0], [1, 1]],
+            "aligned_lines": [[0, 0], [1, 1], [2, 2]],
             "chunks": [[
-                {"rhs": {"line_number": 1, "changes": [{"start": 0, "end": 1, "highlight": "keyword"}, {"start": 1, "end": 2, "highlight": "keyword"}]}},
-                {"lhs": {"line_number": 0, "changes": [{"start": 0, "end": 3, "highlight": "normal"}]}},
+                {"rhs": {"line_number": 1, "changes": [{"start": 0, "end": 1}, {"start": 1, "end": 2}]}},
+                {"lhs": {"line_number": 0, "changes": [{"start": 0, "end": 3}]}},
             ]],
         }
         kind, lang, rows, add_n, del_n = parse_difft_json(syn, ["abc", "def"], ["abc", "xy"])
         assert kind == "difft" and lang == "Rust" and add_n == 1 and del_n == 1
-        assert rows[1]["rhs"]["segs"][0] == {"t": "xy", "c": True, "hl": "keyword"}
+        assert len(rows) == 2, f"EOF sentinel leaked: {rows}"
+        assert rows[1]["rhs"]["segs"][0] == {"t": "xy", "c": True}, rows[1]
 
-        # 3. Test review mode (commit binding, non-contiguous merge, AST unchanged, binary, drift, untouched)
-        rev_payload = build_payload(plan_md, "review", repo, base_rev=base_sha, head_rev="HEAD", verify_status="pass")
+        utf8_syn = {
+            "language": "Text",
+            "status": "changed",
+            "aligned_lines": [[0, 0], [1, 0]],
+            "chunks": [[
+                {"lhs": {"line_number": 0, "changes": [{"start": 4, "end": 7}]}},
+                {"rhs": {"line_number": 0, "changes": [{"start": 4, "end": 7}]}},
+            ]],
+        }
+        _, _, urows, _, _ = parse_difft_json(utf8_syn, ["→ foo"], ["→ bar"])
+        assert all(not (r.get("lhs") is None and r.get("rhs") is None) for r in urows), urows
+        assert urows[0]["lhs"]["segs"] == [{"t": "→ ", "c": False}, {"t": "foo", "c": True}], urows[0]["lhs"]["segs"]
+        assert urows[0]["rhs"]["segs"] == [{"t": "→ ", "c": False}, {"t": "bar", "c": True}], urows[0]["rhs"]["segs"]
+
+        # 3. Test review mode (commit binding, non-contiguous merge, AST unchanged, binary, drift, rename, outsideTargets, untouched)
+        rev_payload = build_payload(plan_md, "review", repo, base_rev=base_sha, head_rev="HEAD", verify_status="pass", verify_note="all green")
         rev = rev_payload["review"]
         assert rev["bindingMode"] == "commit-tagged", rev["bindingMode"]
+        assert "commits" not in rev and "layers" not in rev_payload
         assert rev["stepMeta"]["step-1"]["binding"] == "commit"
         rs_entries = [d for d in rev["stepDiffs"]["step-1"] if d["relpath"] == "sres_emulator/src/main_bus/mod.rs"]
         assert len(rs_entries) == 1, rs_entries
+        unlisted_entry = next(d for d in rev["stepDiffs"]["step-1"] if d["relpath"] == "unlisted.txt")
+        assert unlisted_entry.get("outsideTargets") is True, unlisted_entry
         assert rev["stepMeta"]["step-2"]["untouched"] == ["sres_emulator/src/apu/mod.rs"]
-        drift_paths = {d["relpath"] for d in rev["drift"]}
-        assert drift_paths == {"extra.txt", "asset.bin"}, drift_paths
-        bin_entry = next(d for d in rev["drift"] if d["relpath"] == "asset.bin")
-        assert bin_entry["kind"] == "binary"
+        drift_by_path = {d["relpath"]: d for d in rev["drift"]}
+        assert set(drift_by_path) == {"extra.txt", "asset.bin", "sres_emulator/src/common/new_name.rs"}, set(drift_by_path)
+        assert drift_by_path["sres_emulator/src/common/new_name.rs"]["changeType"] == "R"
+        assert drift_by_path["sres_emulator/src/common/new_name.rs"]["oldPath"] == "sres_emulator/src/common/old_name.rs"
+        assert drift_by_path["asset.bin"]["kind"] == "binary"
         difft_available = resolve_difft_cmd(repo)[0] is not None
         if difft_available:
             s1_by_path = {d["relpath"]: d for d in rev["stepDiffs"]["step-1"]}
             assert s1_by_path["sres_emulator/src/main_bus/mod.rs"]["kind"] == "difft"
             assert s1_by_path["sres_emulator/src/common/fmt.rs"]["kind"] == "ast_unchanged"
-            extra_entry = next(d for d in rev["drift"] if d["relpath"] == "extra.txt")
-            assert extra_entry["kind"] == "difft", extra_entry["kind"]
+            assert drift_by_path["extra.txt"]["kind"] == "difft", drift_by_path["extra.txt"]["kind"]
+
+        # 3b. Worktree edit on a commit-claimed file must surface in drift as untagged/worktree delta
+        rs_file.write_text("pub fn step(x: u32) -> u32 {\n    let y = x + 99;\n    let z = y * 3;\n    z\n}\n", encoding="utf-8")
+        wt_payload = build_payload(plan_md, "review", repo, base_rev=base_sha, head_rev="WORKTREE")
+        wt_deltas = [d for d in wt_payload["review"]["drift"] if d.get("driftReason") == "untagged/worktree delta"]
+        assert any(d["relpath"] == "sres_emulator/src/main_bus/mod.rs" for d in wt_deltas), wt_deltas
+        run_cmd(["git", "checkout", "--", "sres_emulator/src/main_bus/mod.rs"], cwd=repo, check=True)
+
+        # 3c. Merge commit files are visible via -m --first-parent
+        run_cmd(["git", "checkout", "-b", "topic"], cwd=repo, check=True)
+        (repo / "merged.txt").write_text("from topic branch\n", encoding="utf-8")
+        run_cmd(["git", "add", "merged.txt"], cwd=repo, check=True)
+        run_cmd(["git", "commit", "-m", "topic change"], cwd=repo, check=True)
+        run_cmd(["git", "checkout", "main"], cwd=repo, check=True)
+        run_cmd(["git", "merge", "--no-ff", "topic", "-m", "merge topic"], cwd=repo, check=True)
+        m_commits = list_commits(repo, base_sha, "HEAD")
+        assert "merged.txt" in m_commits[-1]["files"], m_commits[-1]
 
         # 4. Test path-fallback binding (no [step-N] tags)
         run_cmd(["git", "reset", "--hard", base_sha], cwd=repo, check=True)
@@ -2572,6 +3180,9 @@ def run_self_test() -> int:
             "id": "SRES-7",
             "url": "https://linear.app/sres/issue/SRES-7",
         }
+        assert _extract_sres_id("sres2", allow_compact=True) is None
+        assert _extract_sres_id("sres-42-fix", allow_compact=True) == "SRES-42"
+        assert _extract_sres_id("feat/sres-42", allow_compact=True) == "SRES-42"
         assert detect_linear_issue(ParsedPlan(title="No ticket here"), repo) is None
 
         # 6. Test HTML escaping, colgroup, noise removal & generative_ui hygiene
@@ -2581,14 +3192,19 @@ def run_self_test() -> int:
         json_blob = m.group(1)
         assert "</script>" not in json_blob
         assert "\\u003c/script\\u003e" in json_blob
+        sep_escaped = json_safe_for_script("a\u2028b\u2029c")
+        assert "\u2028" not in sep_escaped and "\u2029" not in sep_escaped
+        assert "\\u2028" in sep_escaped and "\\u2029" in sep_escaped
         loaded = json.loads(json_blob)
         assert loaded["plan"]["title"] == "Sample </script> Plan"
         assert ":root" not in rendered
         assert "<colgroup>" in rendered
         assert "data-layer" not in rendered
+        assert "SRES_LAYERS" not in rendered
         assert "data-attention" in rendered
         assert "commit-tagged" not in rendered.split('<script id="plan-data"')[0]
         assert "data.engine" in rendered and "git diff fallback" in rendered
+        assert "all green" in json_blob
         for forbidden in ("bg-slate-", "text-white", "bg-gray-", "bg-zinc-", "text-black"):
             assert forbidden not in rendered, f"forbidden color class: {forbidden}"
         scripts = re.findall(r'<script[^>]+src="([^"]+)"', rendered)
@@ -2619,6 +3235,10 @@ if (!rustOut.includes("syn-kw") || !rustOut.includes("syn-ty") || !rustOut.inclu
 const pyOut = renderHighlightedLine('def run(x="hi & bye"): # note', detectLang("a.py", ""));
 if (!pyOut.includes("syn-kw") || !pyOut.includes("syn-fn") || !pyOut.includes("syn-str") || !pyOut.includes("syn-cmt") || !pyOut.includes("&amp;")) {
   throw new Error("Python highlight test failed: " + pyOut);
+}
+const mdCode = inlineMd("Use `[not](https://example.com)` and *ital* and **bold** and [ok](https://example.com/a(b))");
+if (!mdCode.includes("[not](https://example.com)</code>") || !mdCode.includes("<em>ital</em>") || !mdCode.includes("font-semibold") || !mdCode.includes('href="https://example.com/a(b)"')) {
+  throw new Error("inlineMd test failed: " + mdCode);
 }
 console.log("HL_OK");
 """
